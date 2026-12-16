@@ -1,10 +1,22 @@
 // easy-paper v5 Academic Reading Guide Template
 // Data is loaded strictly via Typst native json() — NEVER string-interpolated.
 
+#let get_list(d, k) = {
+  let v = d.at(k, default: none)
+  if v == none { () } else { v }
+}
+
+#let get_dict(d, k) = {
+  let v = d.at(k, default: none)
+  if v == none { (:) } else { v }
+}
+
 #let data = json("render-data.json")
-#let render_cfg = data.at("_render", default: (:))
-#let body_fonts = render_cfg.at("fonts", default: ("Noto Sans CJK SC", "DejaVu Sans"))
-#let mono_fonts = render_cfg.at("mono_fonts", default: ("DejaVu Sans Mono", "Noto Sans Mono CJK SC"))
+#let render_cfg = get_dict(data, "_render")
+#let _body_fonts = get_list(render_cfg, "fonts")
+#let body_fonts = if _body_fonts.len() > 0 { _body_fonts } else { ("Noto Sans CJK SC", "DejaVu Sans") }
+#let _mono_fonts = get_list(render_cfg, "mono_fonts")
+#let mono_fonts = if _mono_fonts.len() > 0 { _mono_fonts } else { ("DejaVu Sans Mono", "Noto Sans Mono CJK SC") }
 
 // Color palette — refined academic navy + slate + semantic epistemic accents
 #let c_navy = rgb("#1B365D")
@@ -177,7 +189,7 @@
   radius: (right: 4pt),
 )[
   #text(size: 8pt, weight: "bold", fill: c_navy)[核心结论（1 句话）]
-  #let p1_tags = p1.at("epistemic_tags", default: ())
+  #let p1_tags = get_list(p1, "epistemic_tags")
   #if p1_tags.len() > 0 {
     h(6pt)
     for t in p1_tags {
@@ -237,7 +249,7 @@
 )
 
 // Key numbers strip (optional)
-#let key_nums = p1.at("key_numbers", default: ())
+#let key_nums = get_list(p1, "key_numbers")
 #if key_nums.len() > 0 {
   v(5pt)
   block(
@@ -255,8 +267,8 @@
 }
 
 // Extraction warnings strip (optional, only if warnings exist)
-#let ext_warnings = data.at("extraction_warnings", default: ())
-#if ext_warnings != none and ext_warnings.len() > 0 {
+#let ext_warnings = get_list(data, "extraction_warnings")
+#if ext_warnings.len() > 0 {
   v(5pt)
   block(
     width: 100%,
@@ -312,8 +324,8 @@
   ]
 }
 
-#for sec in data.deep_dive {
-  section_heading(sec.heading, pages: sec.at("pages", default: none))
+#for sec in get_list(data, "deep_dive") {
+  section_heading(sec.heading, pages: get_list(sec, "pages"))
   block(
     width: 100%,
     fill: c_navy_soft,
@@ -326,12 +338,12 @@
   ]
   v(4pt)
 
-  for blk in sec.at("blocks", default: ()) {
+  for blk in get_list(sec, "blocks") {
     let blk_title = blk.at("title", default: none)
     let blk_tag = blk.at("epistemic_tag", default: none)
     let blk_rev = blk.at("review_attribution", default: none)
     let blk_page = blk.at("page", default: none)
-    let blk_pages = blk.at("pages", default: none)
+    let blk_pages = get_list(blk, "pages")
     let blk_table = blk.at("table", default: none)
 
     block(
@@ -341,7 +353,7 @@
       fill: rgb("#FFFFFF"),
       breakable: true,
     )[
-      #if blk_title != none or blk_tag != none or blk_rev != none or blk_page != none or blk_pages != none {
+      #if blk_title != none or blk_tag != none or blk_rev != none or blk_page != none or blk_pages.len() > 0 {
         if blk_title != none {
           text(size: 9.2pt, weight: "bold", fill: rgb("#0F172A"), blk_title)
           h(5pt)
@@ -358,25 +370,27 @@
         }
         if blk_page != none {
           page_badge(blk_page)
-        } else if blk_pages != none and blk_pages.len() > 0 {
+        } else if blk_pages.len() > 0 {
           pages_badge(blk_pages)
         }
         v(3pt)
       }
       #text(size: 9pt, fill: rgb("#1E293B"))[#blk.content]
 
-      #if blk_table != none and blk_table.at("headers", default: ()).len() > 0 {
-        let headers = blk_table.headers
-        let rows = blk_table.at("rows", default: ())
-        v(5pt)
-        table(
-          columns: headers.len(),
-          inset: 5pt,
-          stroke: 0.5pt + c_border,
-          fill: (col, row) => if row == 0 { c_navy_soft } else if calc.odd(row) { white } else { c_bg_card },
-          ..headers.map(h => text(size: 8.2pt, weight: "bold", fill: c_navy, str(h))),
-          ..rows.flatten().map(cell => text(size: 8.2pt, fill: rgb("#1E293B"), str(cell))),
-        )
+      #if blk_table != none {
+        let headers = get_list(blk_table, "headers")
+        let rows = get_list(blk_table, "rows")
+        if headers.len() > 0 {
+          v(5pt)
+          table(
+            columns: headers.len(),
+            inset: 5pt,
+            stroke: 0.5pt + c_border,
+            fill: (col, row) => if row == 0 { c_navy_soft } else if calc.odd(row) { white } else { c_bg_card },
+            ..headers.map(h => text(size: 8.2pt, weight: "bold", fill: c_navy, if h == none { "—" } else { str(h) })),
+            ..rows.flatten().map(cell => text(size: 8.2pt, fill: rgb("#1E293B"), if cell == none { "—" } else { str(cell) })),
+          )
+        }
       }
     ]
     v(3pt)
@@ -386,9 +400,10 @@
 // ============================================================================
 // CORE FIGURES & TABLES WALKTHROUGH
 // ============================================================================
-#if data.figures.len() > 0 {
+#let all_figures = get_list(data, "figures")
+#if all_figures.len() > 0 {
   section_heading("核心图表精读（Figure & Table Walkthroughs）")
-  for fig in data.figures {
+  for fig in all_figures {
     let crop_path = fig.at("_crop_path", default: none)
     let fallback_reason = fig.at("_fallback_reason", default: none)
     block(
@@ -466,7 +481,7 @@
 // ============================================================================
 #section_heading("读后学术英文写作微练习（IMRaD Writing Micro-Exercises）")
 
-#for (idx, ex) in data.writing_exercises.enumerate() {
+#for (idx, ex) in get_list(data, "writing_exercises").enumerate() {
   block(
     width: 100%,
     fill: c_bg_card,
@@ -526,8 +541,8 @@
 // ============================================================================
 #let socratic = data.at("socratic_hooks", default: none)
 #if socratic != none {
-  let qs = socratic.at("deep_dive_questions", default: ())
-  let rubric = socratic.at("grading_rubric", default: ())
+  let qs = get_list(socratic, "deep_dive_questions")
+  let rubric = get_list(socratic, "grading_rubric")
   if qs.len() > 0 or rubric.len() > 0 {
     section_heading("Socratic Tutor 深度追问与写作批改衔接")
     block(

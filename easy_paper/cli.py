@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from easy_paper.compiler import compile_from_text
+from easy_paper.compiler import CompilationError, compile_from_text
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
 from easy_paper.ir_schema import IRValidationError, validate_ir
 from easy_paper.prepare import prepare_paper
@@ -58,28 +58,43 @@ def _resolve_pdf_and_default_out(
 
 
 def cmd_prepare(args: argparse.Namespace) -> int:
-    prepare_paper(
-        pdf_path=args.pdf,
-        out_root=args.out,
-        dpi=args.dpi,
-        force=args.force,
-        all_pages=args.all_pages,
-        explicit_pages=_parse_pages_arg(args.pages),
-    )
+    try:
+        explicit_pages = _parse_pages_arg(args.pages)
+    except ValueError as err:
+        print(f"ERROR: invalid --pages specification {args.pages!r}: {err}", file=sys.stderr)
+        return 2
+
+    try:
+        prepare_paper(
+            pdf_path=args.pdf,
+            out_root=args.out,
+            dpi=args.dpi,
+            force=args.force,
+            all_pages=args.all_pages,
+            explicit_pages=explicit_pages,
+        )
+    except (FileNotFoundError, OSError, RuntimeError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
     return 0
 
 
 def cmd_compile(args: argparse.Namespace) -> int:
-    if args.ir == "-":
-        raw_text = sys.stdin.read()
-        ir_path = None
-    else:
-        ir_path = Path(args.ir)
-        raw_text = ir_path.read_text(encoding="utf-8")
+    try:
+        if args.ir == "-":
+            raw_text = sys.stdin.read()
+            ir_path = None
+        else:
+            ir_path = Path(args.ir)
+            raw_text = ir_path.read_text(encoding="utf-8")
 
-    pdf_path, out_pdf = _resolve_pdf_and_default_out(
-        args.pdf, args.extracted, args.out, ir_path
-    )
+        pdf_path, out_pdf = _resolve_pdf_and_default_out(
+            args.pdf, args.extracted, args.out, ir_path
+        )
+    except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
     try:
         saved, warnings = compile_from_text(
             raw_text=raw_text,
@@ -92,6 +107,9 @@ def cmd_compile(args: argparse.Namespace) -> int:
     except (IRExtractionError, IRValidationError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
+    except (CompilationError, FileNotFoundError, OSError, RuntimeError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
 
     print(f"compiled PDF: {saved}")
     for w in warnings:
@@ -100,7 +118,12 @@ def cmd_compile(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    raw_text = sys.stdin.read() if args.ir == "-" else Path(args.ir).read_text(encoding="utf-8")
+    try:
+        raw_text = sys.stdin.read() if args.ir == "-" else Path(args.ir).read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError, UnicodeDecodeError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
     try:
         ir_data = extract_ir_json(raw_text)
         validate_ir(ir_data, n_pages=args.n_pages)

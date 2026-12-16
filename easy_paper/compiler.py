@@ -14,6 +14,10 @@ from save_guide import save_guide
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "guide.typ"
 
+
+class CompilationError(RuntimeError):
+    """Raised when Typst PDF compilation fails."""
+
 # Preferred cross-platform font chains (CJK + Latin + math/stats symbols)
 PREFERRED_BODY_FONTS = (
     "Noto Sans CJK SC",
@@ -140,10 +144,13 @@ def compile_ir_to_pdf(
 
         # 4. Compile via Typst
         typst = load_typst()
-        pdf_bytes, typst_warnings = typst.compile_with_warnings(
-            str(build_dir / "guide.typ"),
-            root=str(build_dir),
-        )
+        try:
+            pdf_bytes, typst_warnings = typst.compile_with_warnings(
+                str(build_dir / "guide.typ"),
+                root=str(build_dir),
+            )
+        except Exception as exc:
+            raise CompilationError(f"Typst compilation failed: {exc}") from exc
         for tw in typst_warnings or []:
             warnings_out.append(f"Typst warning: {tw}")
 

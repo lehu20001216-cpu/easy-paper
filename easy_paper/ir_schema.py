@@ -66,6 +66,68 @@ def _is_number(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
+def _is_table_scalar(val: Any) -> bool:
+    return isinstance(val, (str, int, float)) and not isinstance(val, bool)
+
+
+def _validate_optional_str(obj: dict[str, Any], key: str, path: str, errors: list[str]) -> None:
+    if key in obj and obj[key] is not None and not isinstance(obj[key], str):
+        errors.append(
+            f"{path}: must be a string or null (got {type(obj[key]).__name__})"
+        )
+
+
+def _validate_table(table: Any, path: str, errors: list[str]) -> dict[str, Any] | None:
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        errors.append(f"{path}: must be an object or null (got {type(table).__name__})")
+        return None
+
+    raw_headers = table.get("headers")
+    norm_headers: list[Any] = []
+    if raw_headers is None:
+        norm_headers = []
+    elif not isinstance(raw_headers, list):
+        errors.append(f"{path}.headers: must be a list of strings/scalars or null")
+    else:
+        for hidx, h in enumerate(raw_headers):
+            if _is_table_scalar(h):
+                norm_headers.append(h)
+            else:
+                errors.append(
+                    f"{path}.headers[{hidx}]: must be a string or number (got {type(h).__name__})"
+                )
+
+    raw_rows = table.get("rows")
+    norm_rows: list[list[Any]] = []
+    if raw_rows is None:
+        norm_rows = []
+    elif not isinstance(raw_rows, list):
+        errors.append(f"{path}.rows: must be a list of rows or null")
+    else:
+        for ridx, row in enumerate(raw_rows):
+            if not isinstance(row, list):
+                errors.append(f"{path}.rows[{ridx}]: must be a list of cells")
+                continue
+            norm_row: list[Any] = []
+            for cidx, cell in enumerate(row):
+                if cell is None:
+                    norm_row.append("—")
+                elif _is_table_scalar(cell):
+                    norm_row.append(cell)
+                else:
+                    errors.append(
+                        f"{path}.rows[{ridx}][{cidx}]: must be a string, number, or null "
+                        f"(got {type(cell).__name__})"
+                    )
+            norm_rows.append(norm_row)
+
+    table["headers"] = norm_headers
+    table["rows"] = norm_rows
+    return table
+
+
 def _normalize_epistemic_tag(tag: Any, path: str, errors: list[str]) -> str | None:
     if not _is_nonempty_str(tag):
         errors.append(f"{path}: must be a non-empty string")
@@ -185,6 +247,9 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             if not (_is_int(paper["year"]) or _is_nonempty_str(paper["year"])):
                 errors.append("paper.year: must be an integer, string, or null")
 
+        _validate_optional_str(paper, "venue", "paper.venue", errors)
+        _validate_optional_str(paper, "doi", "paper.doi", errors)
+
     # 3. Page 1 strict 1-minute causal logic-chain card
     p1 = data.get("page1_card")
     if not isinstance(p1, dict):
@@ -202,8 +267,10 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             if not _is_nonempty_str(p1.get(req)):
                 errors.append(f"page1_card.{req}: required non-empty string")
 
-        tags = p1.get("epistemic_tags", [])
-        if not isinstance(tags, list):
+        tags = p1.get("epistemic_tags")
+        if tags is None:
+            p1["epistemic_tags"] = []
+        elif not isinstance(tags, list):
             errors.append("page1_card.epistemic_tags: must be a list")
         else:
             normalized_tags = []
@@ -213,8 +280,10 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                     normalized_tags.append(norm)
             p1["epistemic_tags"] = normalized_tags
 
-        key_nums = p1.get("key_numbers", [])
-        if not isinstance(key_nums, list) or not all(isinstance(k, str) for k in key_nums):
+        key_nums = p1.get("key_numbers")
+        if key_nums is None:
+            p1["key_numbers"] = []
+        elif not isinstance(key_nums, list) or not all(isinstance(k, str) for k in key_nums):
             errors.append("page1_card.key_numbers: must be a list of strings")
 
     # 4. Deep-dive sections
@@ -231,10 +300,16 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                 errors.append(f"{sp}.heading: required non-empty string")
             if not _is_nonempty_str(sec.get("summary")):
                 errors.append(f"{sp}.summary: required non-empty string")
-            if "pages" in sec and sec["pages"] is not None:
-                _validate_pages_list(sec["pages"], f"{sp}.pages", n_pages, errors)
+            if "pages" in sec:
+                if sec["pages"] is None:
+                    sec["pages"] = []
+                else:
+                    _validate_pages_list(sec["pages"], f"{sp}.pages", n_pages, errors)
 
-            blocks = sec.get("blocks", [])
+            blocks = sec.get("blocks")
+            if blocks is None:
+                sec["blocks"] = []
+                blocks = []
             if not isinstance(blocks, list):
                 errors.append(f"{sp}.blocks: must be a list")
             else:
@@ -243,6 +318,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                     if not isinstance(blk, dict):
                         errors.append(f"{bp}: must be an object")
                         continue
+                    _validate_optional_str(blk, "title", f"{bp}.title", errors)
                     if not _is_nonempty_str(blk.get("content")):
                         errors.append(f"{bp}.content: required non-empty string")
                     if "epistemic_tag" in blk and blk["epistemic_tag"] is not None:
@@ -261,11 +337,26 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                             blk["review_attribution"] = attr.lower()
                     if "page" in blk and blk["page"] is not None:
                         _validate_page(blk["page"], f"{bp}.page", n_pages, errors)
-                    if "pages" in blk and blk["pages"] is not None:
-                        _validate_pages_list(blk["pages"], f"{bp}.pages", n_pages, errors)
+                    if "pages" in blk:
+                        if blk["pages"] is None:
+                            blk["pages"] = []
+                        else:
+                            _validate_pages_list(blk["pages"], f"{bp}.pages", n_pages, errors)
+                    if "bullets" in blk:
+                        if blk["bullets"] is None:
+                            blk["bullets"] = []
+                        elif not isinstance(blk["bullets"], list) or not all(
+                            isinstance(x, str) for x in blk["bullets"]
+                        ):
+                            errors.append(f"{bp}.bullets: must be a list of strings")
+                    if "table" in blk:
+                        blk["table"] = _validate_table(blk["table"], f"{bp}.table", errors)
 
     # 5. Figures / tables with bbox + inspected verification
     figures = data.get("figures")
+    if figures is None:
+        data["figures"] = []
+        figures = []
     if not isinstance(figures, list):
         errors.append("figures: must be a list (may be empty if paper has no key figures)")
     else:
@@ -276,6 +367,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                 continue
             if not _is_nonempty_str(fig.get("id")):
                 errors.append(f"{fp}.id: required non-empty string (e.g. 'Fig. 1')")
+            _validate_optional_str(fig, "title", f"{fp}.title", errors)
             if not _is_nonempty_str(fig.get("what_to_look_at")):
                 errors.append(f"{fp}.what_to_look_at: required non-empty string")
             _validate_page(fig.get("page"), f"{fp}.page", n_pages, errors)
@@ -308,13 +400,16 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             for req in ("source_sentence", "problem_solved", "transfer_rule", "practice_prompt"):
                 if not _is_nonempty_str(ex.get(req)):
                     errors.append(f"{ep}.{req}: required non-empty string")
+            _validate_optional_str(ex, "move_name", f"{ep}.move_name", errors)
+            _validate_optional_str(ex, "caution", f"{ep}.caution", errors)
             _validate_page(ex.get("page"), f"{ep}.page", n_pages, errors)
 
     # 7. Optional extraction warnings
-    ext_warnings = data.get("extraction_warnings", [])
-    if ext_warnings is not None:
-        if not isinstance(ext_warnings, list) or not all(isinstance(w, str) for w in ext_warnings):
-            errors.append("extraction_warnings: must be a list of strings")
+    ext_warnings = data.get("extraction_warnings")
+    if ext_warnings is None:
+        data["extraction_warnings"] = []
+    elif not isinstance(ext_warnings, list) or not all(isinstance(w, str) for w in ext_warnings):
+        errors.append("extraction_warnings: must be a list of strings")
 
     # 8. Optional socratic_tutor hooks
     socratic = data.get("socratic_hooks")
@@ -324,9 +419,9 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
         else:
             for key in ("deep_dive_questions", "grading_rubric"):
                 val = socratic.get(key)
-                if val is not None and (
-                    not isinstance(val, list) or not all(isinstance(x, str) for x in val)
-                ):
+                if val is None:
+                    socratic[key] = []
+                elif not isinstance(val, list) or not all(isinstance(x, str) for x in val):
                     errors.append(f"socratic_hooks.{key}: must be a list of strings")
 
     if errors:

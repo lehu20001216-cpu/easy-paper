@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -387,6 +389,81 @@ class TestIRSchemaValidation(unittest.TestCase):
             with self.assertRaises(IRValidationError, msg=f"Should reject {bad_bbox}"):
                 validate_ir(ir, n_pages=3)
 
+    def test_null_optional_lists_normalized(self):
+        ir = _sample_empirical_ir(n_pages=3)
+        ir["extraction_warnings"] = None
+        ir["page1_card"]["epistemic_tags"] = None
+        ir["page1_card"]["key_numbers"] = None
+        ir["deep_dive"][1]["blocks"] = None
+        ir["deep_dive"][1]["pages"] = None
+        ir["figures"] = None
+        ir["socratic_hooks"] = {
+            "deep_dive_questions": None,
+            "grading_rubric": None,
+        }
+        norm = validate_ir(ir, n_pages=3)
+        self.assertEqual(norm["extraction_warnings"], [])
+        self.assertEqual(norm["page1_card"]["epistemic_tags"], [])
+        self.assertEqual(norm["page1_card"]["key_numbers"], [])
+        self.assertEqual(norm["deep_dive"][1]["blocks"], [])
+        self.assertEqual(norm["deep_dive"][1]["pages"], [])
+        self.assertEqual(norm["figures"], [])
+        self.assertEqual(norm["socratic_hooks"]["deep_dive_questions"], [])
+        self.assertEqual(norm["socratic_hooks"]["grading_rubric"], [])
+
+    def test_table_validation_and_null_normalization(self):
+        ir = _sample_empirical_ir(n_pages=3)
+        ir["deep_dive"][0]["blocks"][1]["table"] = {
+            "headers": ["Col A", "Col B"],
+            "rows": [["x", None], [123, 4.5]],
+        }
+        norm = validate_ir(ir, n_pages=3)
+        self.assertEqual(
+            norm["deep_dive"][0]["blocks"][1]["table"]["rows"],
+            [["x", "—"], [123, 4.5]],
+        )
+
+        # Null headers and null rows normalize cleanly
+        ir_null = _sample_empirical_ir(n_pages=3)
+        ir_null["deep_dive"][0]["blocks"][1]["table"] = {"headers": None, "rows": None}
+        norm_null = validate_ir(ir_null, n_pages=3)
+        self.assertEqual(norm_null["deep_dive"][0]["blocks"][1]["table"], {"headers": [], "rows": []})
+
+        # Malformed tables must raise IRValidationError
+        for bad_table in (
+            "not-a-dict",
+            ["a", "b"],
+            {"headers": "not-a-list", "rows": []},
+            {"headers": ["a"], "rows": "not-a-list"},
+            {"headers": ["a"], "rows": ["not-a-row-list"]},
+            {"headers": ["a"], "rows": [[{"nested": "bad"}]]},
+        ):
+            bad_ir = _sample_empirical_ir(n_pages=3)
+            bad_ir["deep_dive"][0]["blocks"][1]["table"] = bad_table
+            with self.assertRaises(IRValidationError, msg=f"Should reject table={bad_table!r}"):
+                validate_ir(bad_ir, n_pages=3)
+
+    def test_non_string_optional_fields_rejected(self):
+        ir = _sample_empirical_ir(n_pages=3)
+        ir["paper"]["venue"] = 2026
+        ir["paper"]["doi"] = ["10.1234/abc"]
+        ir["deep_dive"][0]["blocks"][0]["title"] = {"bad": True}
+        ir["figures"][0]["title"] = 42
+        ir["writing_exercises"][0]["move_name"] = False
+        ir["writing_exercises"][0]["caution"] = 3.14
+        with self.assertRaises(IRValidationError) as ctx:
+            validate_ir(ir, n_pages=3)
+        msg = str(ctx.exception)
+        for field in (
+            "paper.venue",
+            "paper.doi",
+            "deep_dive[0].blocks[0].title",
+            "figures[0].title",
+            "writing_exercises[0].move_name",
+            "writing_exercises[0].caution",
+        ):
+            self.assertIn(field, msg)
+
 
 class TestBinarySaveGuide(unittest.TestCase):
     def test_binary_pdf_versioning_preserves_bytes(self):
@@ -444,6 +521,35 @@ class TestPrepareHandoff(unittest.TestCase):
             prompt_text = (handoff / "PROMPT.md").read_text(encoding="utf-8")
             self.assertIn("guide-ir/v5", prompt_text)
             self.assertIn("`n_pages`", prompt_text)
+
+    def test_prepare_rerun_cleans_stale_page_pngs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = _make_sample_academic_pdf(root / "doe-2026.pdf")
+            extracted = prepare_paper(
+                pdf, out_root=root / "extracted", dpi=150, explicit_pages=[1, 2, 3]
+            )
+            handoff = extracted / "handoff"
+            pages_dir = extracted / "pages"
+            self.assertEqual(
+                sorted(p.name for p in handoff.glob("page-*.png")),
+                ["page-001.png", "page-002.png", "page-003.png"],
+            )
+            self.assertEqual(
+                sorted(p.name for p in pages_dir.glob("page-*.png")),
+                ["page-001.png", "page-002.png", "page-003.png"],
+            )
+
+            # Re-run with narrower page selection: stale page-001.png and page-003.png must be removed
+            prepare_paper(pdf, out_root=root / "extracted", dpi=150, explicit_pages=[2])
+            self.assertEqual(
+                sorted(p.name for p in handoff.glob("page-*.png")),
+                ["page-002.png"],
+            )
+            self.assertEqual(
+                sorted(p.name for p in pages_dir.glob("page-*.png")),
+                ["page-002.png"],
+            )
 
 
 class TestCompileEndToEnd(unittest.TestCase):
@@ -509,6 +615,58 @@ class TestCompileEndToEnd(unittest.TestCase):
             bad_file.write_text('{"schema": "wrong"}', encoding="utf-8")
             rc_bad = cli_main(["validate", str(bad_file)])
             self.assertEqual(rc_bad, 2)
+
+    def test_compile_with_null_socratic_hooks_and_null_table_cells(self):
+        pymupdf = load_pymupdf()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ir = _sample_empirical_ir(n_pages=3)
+            ir["socratic_hooks"] = {
+                "deep_dive_questions": None,
+                "grading_rubric": None,
+            }
+            ir["deep_dive"][0]["blocks"][1]["table"] = {
+                "headers": ["Metric", "Value"],
+                "rows": [["x", None], ["y", 42]],
+            }
+            # Also add a block with null headers/rows to verify it skips cleanly
+            ir["deep_dive"][0]["blocks"].append(
+                {
+                    "title": "空表边界测试",
+                    "content": "验证 headers 和 rows 为 null 时不会导致 Typst 崩溃。",
+                    "table": {"headers": None, "rows": None},
+                }
+            )
+            out_pdf, warnings = compile_ir_to_pdf(
+                ir,
+                output_pdf=root / "guides" / "null-edge.pdf",
+                pdf_path=None,
+            )
+            self.assertEqual(warnings, [], f"Unexpected Typst warnings: {warnings}")
+            self.assertTrue(out_pdf.is_file())
+            with pymupdf.open(str(out_pdf)) as doc:
+                full_text = "\n".join(page.get_text() for page in doc)
+                self.assertIn("Metric", full_text)
+                self.assertIn("—", full_text)
+                self.assertIn("42", full_text)
+
+    def test_cli_missing_file_returns_nonzero_without_traceback(self):
+        with TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "does-not-exist.json")
+            missing_pdf = str(Path(tmp) / "does-not-exist.pdf")
+
+            for argv in (
+                ["validate", missing],
+                ["compile", missing],
+                ["prepare", missing_pdf, "--out", tmp],
+            ):
+                stderr_buf = io.StringIO()
+                with redirect_stderr(stderr_buf):
+                    rc = cli_main(argv)
+                self.assertNotEqual(rc, 0, f"Expected non-zero exit code for {argv}")
+                err_out = stderr_buf.getvalue()
+                self.assertIn("ERROR:", err_out)
+                self.assertNotIn("Traceback", err_out)
 
 
 if __name__ == "__main__":

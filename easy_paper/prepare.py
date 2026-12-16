@@ -92,11 +92,16 @@ def prepare_paper(
         explicit_pages=explicit_pages,
     )
     pages_dir = extracted_dir / "pages"
+    if pages_dir.is_dir():
+        for old_png in pages_dir.glob("page-*.png"):
+            old_png.unlink()
     rendered_pngs = render_key_pages(pdf_path, key_pages, pages_dir, dpi=dpi)
 
     # Package handoff/ bundle for Split-Brain Web Model workflow
     handoff_dir = extracted_dir / "handoff"
     handoff_dir.mkdir(parents=True, exist_ok=True)
+    for old_png in handoff_dir.glob("page-*.png"):
+        old_png.unlink()
     for fname in ("body.md", "meta.json", "figures.json"):
         src = extracted_dir / fname
         if src.is_file():
