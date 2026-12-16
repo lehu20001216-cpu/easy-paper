@@ -1,0 +1,4 @@
+pdf-inspector
+pymupdf
+pillow
+typst

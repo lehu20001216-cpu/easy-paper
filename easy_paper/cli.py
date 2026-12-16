@@ -1,0 +1,161 @@
+"""CLI entrypoint for easy-paper v5 (`prepare`, `compile`, `validate`)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from easy_paper.compiler import compile_from_text
+from easy_paper.ir_extract import IRExtractionError, extract_ir_json
+from easy_paper.ir_schema import IRValidationError, validate_ir
+from easy_paper.prepare import prepare_paper
+import pdf2md
+
+
+def _parse_pages_arg(spec: str | None) -> list[int] | None:
+    if not spec:
+        return None
+    pages: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start_s, end_s = part.split("-", 1)
+            pages.extend(range(int(start_s), int(end_s) + 1))
+        else:
+            pages.append(int(part))
+    return pages
+
+
+def _resolve_pdf_and_default_out(
+    pdf_arg: str | None,
+    extracted_arg: str | None,
+    out_arg: str | None,
+    ir_path: Path | None,
+) -> tuple[Path | None, Path]:
+    pdf_path = Path(pdf_arg) if pdf_arg else None
+    default_slug = "reading-guide"
+
+    if extracted_arg:
+        meta_file = Path(extracted_arg) / "meta.json"
+        if meta_file.is_file():
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            if pdf_path is None and meta.get("pdf_path"):
+                candidate = Path(meta["pdf_path"])
+                if candidate.is_file():
+                    pdf_path = candidate
+        default_slug = Path(extracted_arg).name
+
+    if pdf_path is not None and default_slug == "reading-guide":
+        default_slug = pdf2md.slugify(pdf_path.stem) or "reading-guide"
+    elif ir_path is not None and default_slug == "reading-guide":
+        default_slug = pdf2md.slugify(ir_path.stem) or "reading-guide"
+
+    out_pdf = Path(out_arg) if out_arg else Path("output/reading-guides") / f"{default_slug}.pdf"
+    return pdf_path, out_pdf
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    prepare_paper(
+        pdf_path=args.pdf,
+        out_root=args.out,
+        dpi=args.dpi,
+        force=args.force,
+        all_pages=args.all_pages,
+        explicit_pages=_parse_pages_arg(args.pages),
+    )
+    return 0
+
+
+def cmd_compile(args: argparse.Namespace) -> int:
+    if args.ir == "-":
+        raw_text = sys.stdin.read()
+        ir_path = None
+    else:
+        ir_path = Path(args.ir)
+        raw_text = ir_path.read_text(encoding="utf-8")
+
+    pdf_path, out_pdf = _resolve_pdf_and_default_out(
+        args.pdf, args.extracted, args.out, ir_path
+    )
+    try:
+        saved, warnings = compile_from_text(
+            raw_text=raw_text,
+            output_pdf=out_pdf,
+            pdf_path=pdf_path,
+            crop_dpi=args.dpi,
+            padding=args.padding,
+            keep_build_dir=args.keep_build_dir,
+        )
+    except (IRExtractionError, IRValidationError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 2
+
+    print(f"compiled PDF: {saved}")
+    for w in warnings:
+        print(f"  !! {w}", file=sys.stderr)
+    return 0
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    raw_text = sys.stdin.read() if args.ir == "-" else Path(args.ir).read_text(encoding="utf-8")
+    try:
+        ir_data = extract_ir_json(raw_text)
+        validate_ir(ir_data, n_pages=args.n_pages)
+    except (IRExtractionError, IRValidationError) as err:
+        print(f"INVALID: {err}", file=sys.stderr)
+        return 2
+    print("VALID guide-ir/v5")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="easy-paper",
+        description="easy-paper v5: Dual-Execution Shared JSON IR -> Typst PDF reading-guide CLI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_prep = sub.add_parser(
+        "prepare",
+        help="0-token PDF extraction, key-page PNG rendering, and handoff/ bundle generation",
+    )
+    p_prep.add_argument("pdf", help="Path to source academic PDF")
+    p_prep.add_argument("--out", default="output/extracted", help="Output root directory")
+    p_prep.add_argument("--dpi", type=int, default=200, help="PNG render DPI for VLM inspection")
+    p_prep.add_argument("--force", action="store_true", help="Bypass extraction cache")
+    p_prep.add_argument("--all-pages", action="store_true", help="Render every PDF page to PNG")
+    p_prep.add_argument("--pages", help="Explicit 1-based pages to render (e.g. '1,3-5')")
+    p_prep.set_defaults(func=cmd_prepare)
+
+    p_comp = sub.add_parser(
+        "compile",
+        help="Extract & validate guide-ir/v5 JSON, crop figures, and compile Typst PDF",
+    )
+    p_comp.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
+    p_comp.add_argument("--pdf", help="Path to source PDF for high-DPI figure cropping")
+    p_comp.add_argument("--extracted", help="Extracted folder from `prepare` (auto-resolves --pdf)")
+    p_comp.add_argument("--out", help="Target PDF path (versioned as -r2.pdf if exists)")
+    p_comp.add_argument("--dpi", type=int, default=300, help="Crop DPI for embedded figures")
+    p_comp.add_argument("--padding", type=float, default=0.015, help="Normalized bbox padding")
+    p_comp.add_argument("--keep-build-dir", help="Optional directory to preserve Typst build artifacts")
+    p_comp.set_defaults(func=cmd_compile)
+
+    p_val = sub.add_parser("validate", help="Extract and validate a guide-ir/v5 JSON payload")
+    p_val.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
+    p_val.add_argument("--n-pages", type=int, default=None, help="Authoritative PDF page count")
+    p_val.set_defaults(func=cmd_validate)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

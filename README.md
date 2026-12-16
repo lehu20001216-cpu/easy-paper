@@ -1,69 +1,85 @@
-# easy-paper
+# easy-paper (v5)
 
-A local PDF reading skill that creates an English close-reading guide and a focused academic-writing
-lesson. It explains the path from a research question through design and evidence to interpretation.
-Technical detail serves that explanation; there is no fixed five-part template or word quota.
+A **Dual-Execution Shared JSON IR** academic paper reading-guide system that turns any academic PDF (empirical, review/survey, theoretical, meta-analysis, or methodological) into a self-contained, illustrated **Chinese + English PDF reading guide** compiled deterministically via **Typst**.
 
-## Install and use
+## Key Features (v5)
 
-Copy this folder into your agent's skill directory, such as `~/.claude/skills/easy-paper/` or
-`~/.codex/skills/easy-paper/`. PDF extraction requires `pdf-inspector` in the interpreter used:
+- **Dual-Execution Architecture over `guide-ir/v5`**:
+  1. **Split-Brain Handoff**: Run local 0-token CLI `prepare` -> upload the generated `handoff/` bundle (`body.md`, key page PNGs, pre-filled `PROMPT.md`) to a strong Web vision model (e.g., Web Gemini / Neon) -> paste the raw response back into local CLI `compile`.
+  2. **Single-Agent End-to-End**: A capable local coding/vision agent runs both Layer 1 (`prepare` / `compile`) and Layer 2 (`guide-ir.json` generation) directly.
+- **PDF-Only, Progressive-Disclosure Layout**:
+  - **Page 1**: Strict **1-page (1-minute) causal logic-chain triage card** (`Background -> Research Question -> Methods / Review Organization -> Core Results -> Conclusion & Boundaries`).
+  - **Page 2+**: Illustrated deep-dive sections, lossless high-DPI cropped figure/table walkthroughs, post-reading IMRaD English writing micro-exercises, and `socratic-tutor` Q&A / grading hooks.
+- **Epistemic Guardrails Built Into the Schema**:
+  - Foreground epistemic tags (`[相关性]`, `[因果]`, `[作者推断]`, `[综述作者观点·未核原文]`, `[提取预警]`, etc.) and anti-causalization rules.
+  - 3-tier review attribution `(a) 原研究结果` / `(b) 综述作者观点·未核原文` / `(c) 领域共识` without forcing empirical templates onto review papers.
+  - `inspected: true` verification gate for figure cropping with graceful fallback to page-pointer cards.
+- **Safe, Fast, Cross-Platform Compilation**:
+  - Native Typst JSON loading (`json("render-data.json")`) — immune to special character injection (`#`, `$`, `@`, `*`, `_`, `<`, `>`, `\`).
+  - Automatic cross-platform CJK + Latin + math/stats symbol font fallback (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
+  - Non-overwriting binary versioning via `save_guide.py` (`-r2.pdf`, `-r3.pdf`, ...).
 
-```bash
-python -m pip install pdf-inspector
-python /path/to/easy-paper/pdf2md.py /path/to/paper.pdf --out output/extracted
-```
+## Installation
 
-Then ask the agent to read the paper with easy-paper. Installation of the dependency is a user
-setup command, not a side effect of importing or testing the scripts.
-
-## Outputs
-
-- `output/extracted/<filename-hash>/raw.md`: untrimmed extracted text with PDF page markers.
-- `body.md`, `refs.md`: heuristic reading/reference split; appendices and tables remain recoverable.
-- `figures.json`, `meta.json`: caption index, source identity, OCR flags and extraction warnings.
-- `evidence-card.json`: the agent's source-linked record of measurements and interpretations.
-- `verification.json`: source locations actually checked and unresolved issues.
-- `output/reading-guides/*.md`: explanation and writing lesson, with source pointers.
-
-Caches check PDF and script fingerprints plus required output files; warnings are repeated on cache
-hits. Use `--force` after upgrading the extraction dependency. Existing cards require review after
-re-extraction. The legacy `has_primary_data` field is only a heading hint, not a paper classifier.
-
-The agent verifies paper identity, core conclusions and teaching quotations against the original
-source. Methodological reasoning is welcome when its basis and attribution are clear. Writing
-examples must preserve the same evidence boundaries as the explanation.
-
-To save a generated draft without overwriting notes:
+Locked runtime dependencies (4 packages, no WeasyPrint / GTK):
 
 ```bash
-python /path/to/easy-paper/save_guide.py draft.md output/reading-guides/author-year-reading-guide.md
+python -m pip install -r requirements.txt
+# or editable install to register the `easy-paper` CLI command:
+python -m pip install -e .
 ```
 
-If needed this creates `-r2.md`, `-r3.md`, and so on, without replacing an existing file.
+Runtime dependencies: `pdf-inspector`, `pymupdf`, `pillow`, `typst`.
 
-## Checks and limits
+## Usage
+
+### 1. Layer 1 — Prepare (0-token extraction + key page PNGs + handoff bundle)
+
+```bash
+python -m easy_paper prepare /path/to/paper.pdf --out output/extracted --dpi 200
+```
+
+Outputs `output/extracted/<slug>-<sha256[:6]>/`:
+- `raw.md`, `body.md`, `refs.md`, `figures.json`, `meta.json` (preserving all `pdf2md.py` extraction protections)
+- `pages/page-XXX.png` (key figure/table pages rendered via PyMuPDF)
+- `handoff/` (copy-paste-ready bundle with `body.md`, `meta.json`, `figures.json`, key `page-*.png`, pre-filled `PROMPT.md`, and `README_HANDOFF.txt`)
+
+### 2. Layer 2 — Generate `guide-ir.json`
+
+- **Split-Brain Handoff**: Upload the files in `handoff/` to Web Gemini / Neon, paste `handoff/PROMPT.md`, and save the raw response to `guide-ir.txt` (no need to strip prose or ```` ```json ```` fences).
+- **Single-Agent End-to-End**: Follow `SKILL.md` to read `body.md`, inspect `pages/page-*.png`, and emit `guide-ir.json`.
+
+### 3. Layer 1 — Compile to PDF
+
+```bash
+python -m easy_paper compile guide-ir.txt \
+  --extracted output/extracted/<slug-hash> \
+  --out output/reading-guides/author-year.pdf
+```
+
+If `author-year.pdf` already exists, `save_guide.py` writes `author-year-r2.pdf`, `author-year-r3.pdf`, etc., using exclusive binary creation (`xb`).
+
+You can also validate a JSON IR payload without compiling:
+
+```bash
+python -m easy_paper validate guide-ir.txt --n-pages 12
+```
+
+## Post-Reading Integration with `socratic-tutor`
+
+Every compiled PDF includes a **Socratic Tutor** section with paper-specific deep-dive questions and writing-exercise grading criteria. Pass your drafted English micro-exercise responses (or questions about the paper) to `socratic-tutor` for interactive Q&A and evidence-grounded grading.
+
+## Running Tests
 
 ```bash
 python test_pdf2md.py
 python -m unittest test_regressions.py
+python -m unittest test_v5.py
 ```
 
-These tests use only the standard library. Mock extraction tests check output handling, not actual
-PDF parser accuracy. Scanned or damaged PDFs require separate OCR/visual inspection. Reference
-splitting and running-header removal are heuristic; `raw.md` retains extracted text before either
-operation. Core figures must be inspected rather than inferred from captions alone.
+## Credits and License
 
-A passed script test does not prove a generated guide is accurate or readable. The final source
-checks in `SKILL.md` remain necessary, and a revised guide should be judged on actual reading use.
-
-## Credits and license
-
-PDF extraction uses [pdf-inspector](https://github.com/firecrawl/pdf-inspector). MIT; see `LICENSE`.
-
-## Historical files
-
-Earlier design notes, handoff logs, sample guides and `check_guides.py` are retained from
-the previous repository history. They describe v3, not the current v4 workflow. In particular,
-`check_guides.py` enforces the old five-part template and must not validate v4 guides.
-`SKILL.md` is the current specification; existing sample outputs have not been regenerated.
+- Text extraction: [pdf-inspector](https://github.com/firecrawl/pdf-inspector)
+- Page rendering & lossless figure cropping: [PyMuPDF](https://pymupdf.readthedocs.io/) + [Pillow](https://python-pillow.org/)
+- Deterministic PDF typesetting: [Typst](https://typst.app/)
+- License: MIT (see `LICENSE`)

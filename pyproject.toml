@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "easy-paper"
+version = "5.0.0"
+description = "Dual-Execution Shared JSON IR academic paper reading-guide system compiling to PDF via Typst."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "pdf-inspector",
+    "pymupdf",
+    "pillow",
+    "typst",
+]
+
+[project.scripts]
+easy-paper = "easy_paper.cli:main"
+
+[tool.setuptools]
+py-modules = ["pdf2md", "save_guide"]
+
+[tool.setuptools.packages.find]
+include = ["easy_paper*"]
+
+[tool.setuptools.package-data]
+easy_paper = ["templates/*.typ"]
