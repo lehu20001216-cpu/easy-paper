@@ -1037,6 +1037,22 @@ class TestFetchRemoteSources(unittest.TestCase):
             ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
         )
         self.assertEqual(
+            normalize_source_url("https://arxiv.org/abs/2401.12345?context=cs"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://arxiv.org/abs/2401.12345#top"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://arxiv.org/pdf/2401.12345.pdf?download=1#page=2"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://arxiv.org/html/2401.12345v1/?ref=home#S1"),
+            ("https://arxiv.org/pdf/2401.12345v1.pdf", "arxiv-2401.12345v1.pdf"),
+        )
+        self.assertEqual(
             normalize_source_url("https://arxiv.org/pdf/2401.12345.pdf"),
             ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
         )
@@ -1064,7 +1080,7 @@ class TestFetchRemoteSources(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch(
-                "easy_paper.fetch.urllib.request.urlopen",
+                "easy_paper.fetch._URL_OPENER.open",
                 return_value=_FakeResp(b"%PDF-1.7\n%mock pdf bytes\n"),
             ) as mock_open:
                 saved = download_pdf("2401.12345", dest_dir=root)
@@ -1077,13 +1093,94 @@ class TestFetchRemoteSources(unittest.TestCase):
 
             with (
                 patch(
-                    "easy_paper.fetch.urllib.request.urlopen",
+                    "easy_paper.fetch._URL_OPENER.open",
                     return_value=_FakeResp(b"<html><body>Not Found</body></html>"),
                 ),
                 self.assertRaises(FetchError) as ctx,
             ):
                 download_pdf("https://example.org/not-a-pdf.pdf", dest_dir=root)
             self.assertIn("%PDF-", str(ctx.exception))
+
+    def test_redirect_handler_rejects_non_http_schemes(self):
+        import http.server
+        import threading
+        import urllib.request
+
+        from easy_paper.fetch import _StrictHTTPRedirectHandler
+
+        handler = _StrictHTTPRedirectHandler()
+        req = urllib.request.Request("https://example.org/start.pdf")
+
+        # Direct handler validation raises ValueError for non-http(s) targets
+        for bad_target in (
+            "ftp://example.org/paper.pdf",
+            "file:///etc/passwd",
+            "gopher://example.org/1",
+        ):
+            with self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "Found", {}, bad_target)
+            with self.assertRaises(ValueError):
+                handler.http_error_302(req, io.BytesIO(), 302, "Found", {"location": bad_target})
+            with self.assertRaises(ValueError):
+                handler.http_error_301(
+                    req, io.BytesIO(), 301, "Moved Permanently", {"location": bad_target}
+                )
+
+        # HTTP(S) target is allowed by redirect_request
+        ok_req = handler.redirect_request(
+            req, None, 302, "Found", {}, "https://cdn.example.org/paper.pdf"
+        )
+        self.assertEqual(ok_req.full_url, "https://cdn.example.org/paper.pdf")
+
+        # End-to-end via local HTTP server redirecting to ftp://, file://, and relative /real.pdf
+        class _RedirectServerHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/to-ftp":
+                    self.send_response(302)
+                    self.send_header("Location", "ftp://example.org/paper.pdf")
+                    self.end_headers()
+                elif self.path == "/to-file":
+                    self.send_response(301)
+                    self.send_header("Location", "file:///etc/passwd")
+                    self.end_headers()
+                elif self.path == "/to-pdf":
+                    self.send_response(302)
+                    self.send_header("Location", "/real.pdf")
+                    self.end_headers()
+                elif self.path == "/real.pdf":
+                    payload = b"%PDF-1.7\n%redirected pdf\n"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/pdf")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), _RedirectServerHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for bad_path in ("/to-ftp", "/to-file"):
+                    with self.assertRaises(FetchError) as ctx:
+                        download_pdf(f"http://127.0.0.1:{port}{bad_path}", dest_dir=root)
+                    self.assertIsInstance(ctx.exception.__cause__, ValueError)
+                    self.assertIn("not allowed", str(ctx.exception))
+
+                # Relative HTTP redirect still succeeds cleanly
+                saved = download_pdf(f"http://127.0.0.1:{port}/to-pdf", dest_dir=root)
+                self.assertTrue(saved.is_file())
+                self.assertTrue(saved.read_bytes().startswith(b"%PDF-"))
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class TestBatchCLI(unittest.TestCase):

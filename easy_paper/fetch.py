@@ -19,14 +19,43 @@ _ARXIV_OLD_RE = re.compile(
     re.IGNORECASE,
 )
 _ARXIV_URL_RE = re.compile(
-    r"^https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|html)/([^?#]+?)(?:\.pdf)?/?$",
+    r"^https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|html)/([^?#]+?)(?:\.pdf)?/?(?:[?#].*)?$",
     re.IGNORECASE,
 )
 _URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://")
+_ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 
 class FetchError(RuntimeError):
     """Raised when a remote PDF source cannot be normalized, fetched, or verified."""
+
+
+class _StrictHTTPRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects whose resolved target scheme is not strictly http or https."""
+
+    @staticmethod
+    def _validate_redirect_url(target_url: str) -> None:
+        scheme = urllib.parse.urlparse(target_url).scheme.lower()
+        if scheme not in _ALLOWED_SCHEMES:
+            raise ValueError(
+                f"Redirect to unsupported URL scheme {scheme!r} is not allowed: {target_url!r}"
+            )
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        newurl = headers.get("location") or headers.get("uri")
+        if newurl:
+            resolved = urllib.parse.urljoin(req.full_url, newurl.strip())
+            self._validate_redirect_url(resolved)
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._validate_redirect_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_URL_OPENER = urllib.request.build_opener(_StrictHTTPRedirectHandler)
 
 
 def _sanitize_filename(name: str, fallback: str = "source.pdf") -> str:
@@ -110,7 +139,7 @@ def download_pdf(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:
+        with _URL_OPENER.open(request, timeout=timeout) as resp:
             chunks: list[bytes] = []
             total = 0
             while True:
@@ -126,6 +155,8 @@ def download_pdf(
             payload = b"".join(chunks)
     except FetchError:
         raise
+    except ValueError as exc:
+        raise FetchError(f"Blocked unsafe redirect downloading {url}: {exc}") from exc
     except urllib.error.HTTPError as exc:
         raise FetchError(f"HTTP {exc.code} downloading {url}: {exc.reason}") from exc
     except urllib.error.URLError as exc:
