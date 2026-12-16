@@ -7,7 +7,7 @@ description: Dual-Execution Shared JSON IR academic paper reading-guide system (
 
 Turn any academic paper PDF (empirical/experimental, review/survey, theoretical, meta-analysis, or methodological) into a **self-contained, publication-grade PDF reading guide** in accessible Chinese (preserving key English technical terms inline). The reader should only need to open the original PDF if the paper is exceptionally worth studying in full.
 
-**PDF-only editorial output**: v6 upgrades the Shared JSON IR (`guide-ir/v6`) to variable-cardinality **Inverted-Pyramid Progressive Disclosure** + **Claims-Evidence Mapping**, compiled via **Typst** into a de-boxed **Tufte asymmetric reading grid** (70% serif reading column + 27% sans sidenote margin column, booktabs three-line tables, natural page-flow pagination).
+**PDF-only editorial output**: v6 upgrades the Shared JSON IR (`guide-ir/v6`) to variable-cardinality **Inverted-Pyramid Progressive Disclosure** + **Claims-Evidence Mapping**, compiled via **Typst** into **3 selectable editorial themes** (`--theme monograph|swiss|folio`, default `monograph`: Warm Archival Monograph Tufte grid, Modern Nature-Quanta Swiss Grid, or Oxford-Economist Clinical Briefing Folio) with booktabs three-line tables, anti-orphan headings, non-breaking metric tokens, and natural page-flow pagination.
 
 ---
 
@@ -69,8 +69,14 @@ Produces `output/extracted/<slug>-<sha256[:6]>/`:
 ```bash
 python -m easy_paper compile /path/to/guide-ir.json \
   --extracted output/extracted/<slug-hash> \
+  --theme monograph \
   --out output/reading-guides/<author-year>.pdf
 ```
+
+Selectable `--theme` options (100% backwards-compatible with every `guide-ir/v6` JSON):
+- `monograph` (default): Warm Archival Monograph (`#FAF8F5` paper, `#9B3B2B` terracotta accent, 70%/28% Tufte grid, 2×2 key-metrics grid, tabular Claim/Evidence/Boundary rows).
+- `swiss`: Modern Nature-Quanta Swiss Grid (`#FFFFFF` paper, `2.5pt` `#1E3A5F` deep indigo top bar + top-right metadata strip, 62%/38% brief + 2×2 metrics, 18% left index rail + 82% reading column).
+- `folio`: Oxford-Economist Clinical Briefing Folio (`#FCFCFA` ivory paper, `#2C5E4F` forest-teal accent, running folio header, 65%/35% Core Verdict + Key Metrics Ledger, 3-column Claim/Evidence/Boundary mini-grid, 55%/45% side-by-side figure + walkthrough pairing).
 
 What `compile` guarantees deterministically:
 - **Fault-tolerant JSON extraction**: cleanly strips surrounding prose, ```` ```json ```` fences, and commentary from raw Web model output before parsing.

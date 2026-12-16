@@ -6,11 +6,11 @@ A **Dual-Execution Shared JSON IR (`guide-ir/v6`)** academic paper reading-guide
 
 - **Inverted-Pyramid Progressive Disclosure (`guide-ir/v6`)**:
   - Replaces rigid single-sentence overview slots with variable-cardinality structures: `executive_brief` (`one_line_takeaway`, `triage_verdict`, `key_numbers[]`) -> `background_threads[]` -> `research_questions[]` (`claim -> evidence -> boundary`) & `review_axes[]` -> `methodology_or_framework` -> `deep_dive[]` (Information Scent conclusion-style headlines), `figures[]`, `writing_exercises[]`, and `socratic_hooks`.
-- **Editorial Tufte Typography (De-boxed Print Layout)**:
-  - Clean academic masthead, `0.4pt` hairline rules, and booktabs three-line tables (zero dark-blue banners, zero rounded gray card boxes, zero pastel pills).
-  - **Asymmetric reading grid**: ~70% serif main column (34–38 CJK chars/line) + ~27% sans-serif right sidenote column (`PDF p.X`, restrained epistemic tags, deduplicated `(a)/(b)/(c)` review attribution, key stats), with full-width figures and wide tables.
-  - **Page-Flow pagination**: Sections flow naturally across pages without forced empty half-pages.
-  - **Dual font fallback chains**: Automatically resolves system serif body fonts (`Noto Serif CJK SC`, `Source Han Serif SC`, `SimSun`, `Georgia`, `DejaVu Serif`, etc.) + sans headings/sidenotes (`Noto Sans CJK SC`, `Microsoft YaHei`, `DejaVu Sans`, etc.) + monospace/tabular numerals with zero missing glyphs (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
+- **Three Selectable Editorial Themes (`--theme monograph|swiss|folio`)**:
+  - **`monograph` (Warm Archival Monograph, default)**: Warm `#FAF8F5` paper, `#1A1D21` ink, `#9B3B2B` terracotta accent, 70%/28% Tufte asymmetric reading & sidenote grid, 2×2 key-metrics grid, and tabular Claim / Evidence / Boundary rows.
+  - **`swiss` (Modern Nature-Quanta Swiss Grid)**: Crisp `#FFFFFF` paper, `2.5pt` `#1E3A5F` deep indigo top bar + top-right metadata strip, 62%/38% executive brief with 2×2 metrics block, and 18% left index/section rail + 82% main reading column.
+  - **`folio` (Oxford-Economist Clinical Briefing Folio)**: Ivory `#FCFCFA` paper, `#1C242B` forest-slate ink, `#2C5E4F` forest-teal accent, refined running folio header, 65%/35% Core Verdict + Key Metrics Ledger, 3-column Claim / Evidence / Boundary mini-grid, and 55%/45% side-by-side figure + walkthrough pairing (with automatic stacked fallback for wide/tall figures).
+  - **Shared print-grade polish across all themes**: Anti-orphan sticky headings, non-breaking statistical/numeric tokens in `key_numbers`, restrained palette-harmonized alerts/tags, booktabs three-line tables, natural page-flow pagination, and dual CJK + Latin serif/sans/mono font fallback chains with zero missing glyphs (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
 - **Dual-Execution Architecture over `guide-ir/v6`**:
   1. **Split-Brain Handoff (CLI + Web Gemini / Gem)**: Run local 0-token CLI `prepare` -> upload the generated `handoff/` bundle (`body.md`, key page PNGs, `meta.json`, `figures.json`) to a Web vision model configured with the zero-script pure-prompt **`web-skill/SKILL.md`** (or paste `handoff/PROMPT.md`) -> paste the returned JSON back into local CLI `compile`.
   2. **Single-Agent End-to-End**: A capable local coding/vision agent runs both Layer 1 (`prepare` / `compile`) and Layer 2 (`guide-ir.json` generation) directly via root `SKILL.md`.
@@ -65,7 +65,7 @@ Outputs `output/extracted/<slug>-<sha256[:6]>/`:
 Process an entire folder of PDFs in a single Python process with per-file error isolation and a summary table (replaces the removed Windows-only `batch_scan.ps1`):
 
 ```bash
-python -m easy_paper batch ./papers --out output/extracted --recursive --json-summary output/batch-summary.json
+python -m easy_paper batch ./papers --out output/extracted --recursive --theme monograph --json-summary output/batch-summary.json
 ```
 
 ### 2. Layer 2 — Generate `guide-ir.json`
@@ -85,8 +85,11 @@ Choose one of three ways to run Layer 2 (all emit the exact same `guide-ir/v6` J
 ```bash
 python -m easy_paper compile guide-ir.txt \
   --extracted output/extracted/<slug-hash> \
+  --theme monograph \
   --out output/reading-guides/author-year.pdf
 ```
+
+Select any of the three editorial layouts via `--theme monograph` (default), `--theme swiss`, or `--theme folio`. Existing `guide-ir/v6` JSON files require no schema changes and work with all three themes.
 
 If `author-year.pdf` already exists, `save_guide.py` writes `author-year-r2.pdf`, `author-year-r3.pdf`, etc., using exclusive binary creation (`xb`).
 

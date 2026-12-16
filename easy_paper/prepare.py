@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import pdf2md
+from easy_paper.compiler import DEFAULT_THEME, THEMES, resolve_theme
 from easy_paper.cropper import render_key_pages
 from easy_paper.fetch import DEFAULT_TIMEOUT, resolve_pdf_source
 
@@ -121,8 +122,10 @@ def prepare_paper(
     all_pages: bool = False,
     explicit_pages: Iterable[int] | None = None,
     timeout: float = DEFAULT_TIMEOUT,
+    theme: str = DEFAULT_THEME,
 ) -> Path:
     """Run Layer 1 prepare: resolve/fetch PDF, extract text/meta/figures, render key PNGs, and package handoff/."""
+    resolved_theme = resolve_theme(theme)
     resolved_pdf = resolve_pdf_source(
         pdf_path,
         download_dir=Path(out_root) / "_downloads",
@@ -161,14 +164,17 @@ def prepare_paper(
     prompt_text = build_prefilled_prompt(meta, figures, rendered_pngs)
     (handoff_dir / "PROMPT.md").write_text(prompt_text, encoding="utf-8")
 
+    theme_flag = f" --theme {resolved_theme}" if resolved_theme != DEFAULT_THEME else ""
+    theme_choices = " | ".join(THEMES)
     readme_handoff = (
         "easy-paper v6 Split-Brain Handoff 操作指引\n"
         "==========================================\n\n"
         "1. 将本文件夹内的 body.md 与所有 page-*.png 上传到 Web Gemini / Neon 等强视觉大模型。\n"
         "2. 复制并发送 PROMPT.md 中的全部内容。\n"
         "3. 将模型返回的全部文本（无需手动删除前后说明或 ```json 围栏）保存为 guide-ir.txt 或 guide-ir.json。\n"
-        "4. 在本地运行确定性编译命令生成 PDF：\n\n"
-        f'   python -m easy_paper compile guide-ir.txt --extracted "{extracted_dir}"\n'
+        "4. 在本地运行确定性编译命令生成 PDF（可选排版主题 --theme "
+        f"{theme_choices}，默认 {DEFAULT_THEME}）：\n\n"
+        f'   python -m easy_paper compile guide-ir.txt --extracted "{extracted_dir}"{theme_flag}\n'
     )
     (handoff_dir / "README_HANDOFF.txt").write_text(readme_handoff, encoding="utf-8")
 

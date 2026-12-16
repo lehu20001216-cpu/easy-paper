@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pdf2md
 from easy_paper.batch import batch_prepare, format_batch_summary
-from easy_paper.compiler import CompilationError, compile_from_text
+from easy_paper.compiler import (
+    DEFAULT_THEME,
+    THEMES,
+    CompilationError,
+    compile_from_text,
+    resolve_theme,
+)
 from easy_paper.cropper import DEFAULT_PADDING
 from easy_paper.fetch import FetchError
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
@@ -69,6 +75,12 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         return 2
 
     try:
+        theme = resolve_theme(args.theme)
+    except ValueError as err:
+        print(f"ERROR: invalid --theme: {err}", file=sys.stderr)
+        return 2
+
+    try:
         prepare_paper(
             pdf_path=args.pdf,
             out_root=args.out,
@@ -76,6 +88,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             force=args.force,
             all_pages=args.all_pages,
             explicit_pages=explicit_pages,
+            theme=theme,
         )
     except (FetchError, FileNotFoundError, OSError, RuntimeError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
@@ -85,6 +98,12 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
 def cmd_batch(args: argparse.Namespace) -> int:
     try:
+        theme = resolve_theme(args.theme)
+    except ValueError as err:
+        print(f"ERROR: invalid --theme: {err}", file=sys.stderr)
+        return 2
+
+    try:
         summary = batch_prepare(
             directory=args.directory,
             out_root=args.out,
@@ -93,6 +112,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
             recursive=args.recursive,
             all_pages=args.all_pages,
             json_summary=args.json_summary,
+            theme=theme,
         )
     except (FileNotFoundError, OSError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
@@ -105,6 +125,12 @@ def cmd_batch(args: argparse.Namespace) -> int:
 
 
 def cmd_compile(args: argparse.Namespace) -> int:
+    try:
+        theme = resolve_theme(args.theme)
+    except ValueError as err:
+        print(f"ERROR: invalid --theme: {err}", file=sys.stderr)
+        return 2
+
     try:
         if args.ir == "-":
             raw_text = sys.stdin.read()
@@ -128,6 +154,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
             crop_dpi=args.dpi,
             padding=args.padding,
             keep_build_dir=args.keep_build_dir,
+            theme=theme,
         )
     except (IRExtractionError, IRValidationError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
@@ -136,7 +163,7 @@ def cmd_compile(args: argparse.Namespace) -> int:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    print(f"compiled PDF: {saved}")
+    print(f"compiled PDF ({theme}): {saved}")
     for w in warnings:
         print(f"  !! {w}", file=sys.stderr)
     return 0
@@ -165,6 +192,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="easy-paper v6: Dual-Execution Shared JSON IR -> Typst PDF reading-guide CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    theme_help = f"Editorial PDF layout theme: {', '.join(THEMES)} (default: {DEFAULT_THEME})"
+    theme_metavar = "{" + ",".join(THEMES) + "}"
 
     p_prep = sub.add_parser(
         "prepare",
@@ -179,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--force", action="store_true", help="Bypass extraction cache")
     p_prep.add_argument("--all-pages", action="store_true", help="Render every PDF page to PNG")
     p_prep.add_argument("--pages", help="Explicit 1-based pages to render (e.g. '1,3-5')")
+    p_prep.add_argument("--theme", default=DEFAULT_THEME, metavar=theme_metavar, help=theme_help)
     p_prep.set_defaults(func=cmd_prepare)
 
     p_batch = sub.add_parser(
@@ -201,6 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to write structured JSON batch summary",
     )
+    p_batch.add_argument("--theme", default=DEFAULT_THEME, metavar=theme_metavar, help=theme_help)
     p_batch.set_defaults(func=cmd_batch)
 
     p_comp = sub.add_parser(
@@ -217,6 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_comp.add_argument(
         "--padding", type=float, default=DEFAULT_PADDING, help="Normalized bbox padding"
     )
+    p_comp.add_argument("--theme", default=DEFAULT_THEME, metavar=theme_metavar, help=theme_help)
     p_comp.add_argument(
         "--keep-build-dir", help="Optional directory to preserve Typst build artifacts"
     )
