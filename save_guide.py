@@ -1,4 +1,5 @@
 """Save a draft (PDF or text) as a new guide revision without overwriting prior versions."""
+
 import argparse
 from pathlib import Path
 
@@ -14,8 +15,11 @@ def save_guide(draft, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     revision = 1
     while True:
-        candidate = (target if revision == 1 else
-                     target.with_name(f"{target.stem}-r{revision}{target.suffix}"))
+        candidate = (
+            target
+            if revision == 1
+            else target.with_name(f"{target.stem}-r{revision}{target.suffix}")
+        )
         try:
             with candidate.open("xb") as stream:
                 stream.write(content)

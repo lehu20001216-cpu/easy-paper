@@ -1,4 +1,5 @@
 """Deterministic Typst PDF compiler for guide-ir/v6."""
+
 from __future__ import annotations
 
 import json
@@ -61,11 +62,11 @@ PREFERRED_MONO_FONTS = (
 def load_typst():
     try:
         import typst
+
         return typst
     except ImportError as error:
         raise SystemExit(
-            "typst is not installed for this interpreter.\n"
-            "  fix: python -m pip install typst"
+            "typst is not installed for this interpreter.\n  fix: python -m pip install typst"
         ) from error
 
 
@@ -78,7 +79,9 @@ def resolve_font_chain(preferred: tuple[str, ...]) -> list[str]:
     typst = load_typst()
     available = typst.Fonts(include_system_fonts=True).families()
     avail_by_lower = {f.lower(): f for f in available}
-    resolved = [avail_by_lower[name.lower()] for name in preferred if name.lower() in avail_by_lower]
+    resolved = [
+        avail_by_lower[name.lower()] for name in preferred if name.lower() in avail_by_lower
+    ]
     if not resolved and available:
         resolved = [available[0]]
     return resolved

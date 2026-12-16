@@ -5,6 +5,7 @@ No model calls, no network, no API key. Text extraction via pdf-inspector.
 
 Writes to output/extracted/<slug>/ by default.
 """
+
 import argparse
 import hashlib
 import json
@@ -17,12 +18,13 @@ from pathlib import Path
 def load_extractor():
     try:
         import pdf_inspector
+
         return pdf_inspector
     except ImportError as error:
         raise SystemExit(
             "pdf-inspector is not installed for this interpreter.\n\n"
             f"  interpreter: {sys.executable}\n"
-            f"  fix:         \"{sys.executable}\" -m pip install pdf-inspector\n\n"
+            f'  fix:         "{sys.executable}" -m pip install pdf-inspector\n\n'
             "If you believe it is installed, you are running a different Python than you "
             "think. LibreOffice, Anaconda and the Windows Store stub all shadow the one on "
             "PATH -- use the full path to the interpreter you installed it into."
@@ -63,7 +65,9 @@ PRIMARY_FLAT = re.compile(r"(methods|participants|results)", re.I)
 COLLECTED = re.compile(
     r"informed consent|written consent|ethics committee|institutional review board|"
     r"approved by the (?:local )?ethic|(?:participants|subjects) were recruited|"
-    r"were recruited (?:from|for)|(?:participants|subjects) gave", re.I)
+    r"were recruited (?:from|for)|(?:participants|subjects) gave",
+    re.I,
+)
 # Bibliography-entry shape, for when the References heading is shredded or absent.
 YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 NUMBERED = re.compile(r"^\s*[\[(]?\d{1,3}[\].)]\s+[A-Z]")
@@ -97,44 +101,36 @@ def strip_running(pages, thresh=0.6):
         return list(pages), set()
     seen = Counter()
     for md in pages:
-        lines = [l.strip() for l in md.splitlines() if l.strip()]
+        lines = [line.strip() for line in md.splitlines() if line.strip()]
         for line in set(lines[:1] + lines[-1:]):
             seen[line] += 1
-    junk = {l for l, c in seen.items() if c > thresh * n and len(l) < 200}
+    junk = {line for line, c in seen.items() if c > thresh * n and len(line) < 200}
     cleaned = []
     for md in pages:
         lines = md.splitlines()
         occupied = [i for i, line in enumerate(lines) if line.strip()]
         edges = set(occupied[:1] + occupied[-1:])
-        cleaned.append("\n".join(line for i, line in enumerate(lines)
-                                 if not (i in edges and line.strip() in junk)))
+        cleaned.append(
+            "\n".join(
+                line for i, line in enumerate(lines) if not (i in edges and line.strip() in junk)
+            )
+        )
     return cleaned, junk
 
 
-def cite_count(line):
-    """How many bibliography entries this line appears to hold. Usually 0 or 1.
+def cite_like(line):
+    """Whether this line looks like a bibliography entry.
 
     Needs a year plus one other citation marker: the year alone matches in-text
     citations all through the body, and the pair is what makes it specific.
-
-    It returns a count rather than a flag because two-column extraction sometimes
-    merges an entire reference list into one 4,000-character line. Counting those
-    as a single entry is what made 19 papers look like they had too few references
-    to be a reference list.
     """
     if len(line) < 30:
-        return 0
-    years = len(YEAR.findall(line))
-    if not years:
-        return 0
-    if not (NUMBERED.match(line) or INITIALS.search(line)
-            or DOI.search(line) or PAGE_RANGE.search(line)):
-        return 0
-    return years
-
-
-def cite_like(line):
-    return cite_count(line) > 0
+        return False
+    if not YEAR.search(line):
+        return False
+    return bool(
+        NUMBERED.match(line) or INITIALS.search(line) or DOI.search(line) or PAGE_RANGE.search(line)
+    )
 
 
 def refs_by_shape(pages):
@@ -153,10 +149,10 @@ def refs_by_shape(pages):
     ]
     if not flat:
         return None
-    marks = [cite_like(l) for _, _, l in flat]
+    marks = [cite_like(text) for _, _, text in flat]
 
     k = len(flat) - 1
-    while k >= 0 and not marks[k]:   # skip running feet and trailing sections
+    while k >= 0 and not marks[k]:  # skip running feet and trailing sections
         k -= 1
     if k < 0:
         return None
@@ -167,7 +163,7 @@ def refs_by_shape(pages):
             start, hits, gap = k, hits + 1, 0
         else:
             gap += 1
-            if gap > 3:              # a real list tolerates a stray wrapped line, not a paragraph
+            if gap > 3:  # a real list tolerates a stray wrapped line, not a paragraph
                 break
         k -= 1
 
@@ -209,8 +205,7 @@ def split_at_heading(pages):
             if m:
                 return partition_references(pages, i, j, m.start())
             if PLAIN_REF_HEAD.match(line) and (
-                (n_pages > 1 and i >= n_pages // 2)
-                or (n_pages == 1 and j >= len(lines) // 2)
+                (n_pages > 1 and i >= n_pages // 2) or (n_pages == 1 and j >= len(lines) // 2)
             ):
                 return partition_references(pages, i, j, 0)
     return pages, ""
@@ -241,11 +236,15 @@ def partition_references(pages, start_page, start_line, start_col=0):
                 continue
             first = pno == start_page and lno == start_line
             plain = line.replace("*", "").lstrip("# ").strip()
-            if not first and (CAPTION.match(plain) or re.match(
-                r"^(appendix|appendices|supplement(?:ary|al)?(?:\s|$)|"
-                r"supporting information|figure legends?|table legends?|tables?\s*$|figures?\s*$)",
-                plain, re.I,
-            )):
+            if not first and (
+                CAPTION.match(plain)
+                or re.match(
+                    r"^(appendix|appendices|supplement(?:ary|al)?(?:\s|$)|"
+                    r"supporting information|figure legends?|table legends?|tables?\s*$|figures?\s*$)",
+                    plain,
+                    re.I,
+                )
+            ):
                 ended = True
             if ended:
                 kept.append(line)
@@ -307,7 +306,7 @@ def index_figures(body_pages):
     """
     out, seen = [], set()
     for pno, md in enumerate(body_pages, 1):
-        lines = [" ".join(l.replace("*", "").lstrip("# ").split()) for l in md.splitlines()]
+        lines = [" ".join(raw.replace("*", "").lstrip("# ").split()) for raw in md.splitlines()]
         for i, line in enumerate(lines):
             # The delimiter after the number still guards against in-text
             # mentions, so probing the de-spaced line adds no false positives.
@@ -321,7 +320,7 @@ def index_figures(body_pages):
             seen.add(fid.lower())
             caption = line
             if len(caption) < 20:  # "Fig. 1." alone -- caption text is the next line
-                nxt = next((l for l in lines[i + 1:i + 3] if l), "")
+                nxt = next((cand for cand in lines[i + 1 : i + 3] if cand), "")
                 caption = f"{caption} {nxt}".strip()
             out.append({"id": fid, "page": pno, "caption": caption[:400]})
     return out
@@ -341,10 +340,12 @@ def run(pdf_path, outroot, force=False):
     required = ("raw.md", "body.md", "refs.md", "figures.json")
     if meta_f.exists() and not force:
         cached = json.loads(meta_f.read_text("utf-8"))
-        if (cached.get("pdf_sha256") == digest
-                and cached.get("extractor_sha256") == extractor_hash
-                and cached.get("pipeline_version") == PIPELINE_VERSION
-                and all((dest / name).is_file() for name in required)):
+        if (
+            cached.get("pdf_sha256") == digest
+            and cached.get("extractor_sha256") == extractor_hash
+            and cached.get("pipeline_version") == PIPELINE_VERSION
+            and all((dest / name).is_file() for name in required)
+        ):
             print("cached", dest)
             for warning in cached.get("warnings", []):
                 print(f"  !! {warning}")
@@ -378,29 +379,46 @@ def run(pdf_path, outroot, force=False):
 
     warnings = []
     if cls.pages_needing_ocr:
-        warnings.append("pages need OCR; inspect meta.json and the PDF before making claims of missing content")
+        warnings.append(
+            "pages need OCR; inspect meta.json and the PDF before making claims of missing content"
+        )
     if not any(page.strip() for page in body_pages):
-        warnings.append("body text is empty; do not build an evidence card until extraction is repaired")
+        warnings.append(
+            "body text is empty; do not build an evidence card until extraction is repaired"
+        )
     if refs.strip():
-        warnings.append("reference split is heuristic; inspect the boundary and raw.md tail for tables, figures and appendices")
-    if not refs.strip():
-        warnings.append("references were not split; refs.md is empty and body.md "
-                        "still carries them (~30-40% more tokens in stage 2)")
+        warnings.append(
+            "reference split is heuristic; inspect the boundary and raw.md tail for tables, figures and appendices"
+        )
+    else:
+        warnings.append(
+            "references were not split; refs.md is empty and body.md "
+            "still carries them (~30-40% more tokens in stage 2)"
+        )
     if not figures:
         warnings.append("no figures or tables indexed")
     if primary and not from_headings:
-        warnings.append("empirical-content hint comes from consent/recruitment prose, not headings; confirm from the paper")
+        warnings.append(
+            "empirical-content hint comes from consent/recruitment prose, not headings; confirm from the paper"
+        )
     if not primary:
-        warnings.append("no empirical headings detected; classify the paper from its content, not this flag")
+        warnings.append(
+            "no empirical headings detected; classify the paper from its content, not this flag"
+        )
     # A stray one or two is normal noise; a real font problem hits a quarter of them.
     if len(shredded) >= 3 and len(shredded) > 0.15 * len(headings):
-        warnings.append(f"{len(shredded)} of {len(headings)} headings look shredded by the "
-                        "PDF font encoding; every heading-derived field is unreliable")
+        warnings.append(
+            f"{len(shredded)} of {len(headings)} headings look shredded by the "
+            "PDF font encoding; every heading-derived field is unreliable"
+        )
 
     meta = {
-        "pipeline_version": PIPELINE_VERSION, "extractor_sha256": extractor_hash,
-        "pdf_path": str(pdf_path), "pdf_sha256": digest,
-        "n_pages": cls.page_count, "pdf_kind": cls.pdf_type,
+        "pipeline_version": PIPELINE_VERSION,
+        "extractor_sha256": extractor_hash,
+        "pdf_path": str(pdf_path),
+        "pdf_sha256": digest,
+        "n_pages": cls.page_count,
+        "pdf_kind": cls.pdf_type,
         "confidence": round(cls.confidence, 3),
         "pages_needing_ocr": list(cls.pages_needing_ocr),
         "pages_with_columns": list(res.pages_with_columns),
@@ -412,8 +430,10 @@ def run(pdf_path, outroot, force=False):
         "figures": len(figures),
     }
     meta_f.write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
-    print(f"{dest}: {cls.page_count}p kind={cls.pdf_type} figs_indexed={len(figures)} "
-          f"primary={meta['has_primary_data']}")
+    print(
+        f"{dest}: {cls.page_count}p kind={cls.pdf_type} figs_indexed={len(figures)} "
+        f"primary={meta['has_primary_data']}"
+    )
     for w in warnings:
         print(f"  !! {w}")
     return dest

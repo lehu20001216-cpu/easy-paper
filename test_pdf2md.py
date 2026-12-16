@@ -1,5 +1,6 @@
 """Self-checks for the non-trivial bits: running head/foot filter, figure index,
 shape-based reference detection."""
+
 from pdf2md import index_figures, is_primary, split_refs, strip_running
 
 pages = [f"Dev Cogn Neurosci 79 (2026)\nbody line {i}\n101722" for i in range(10)]
@@ -15,18 +16,21 @@ assert "rare line" in out[3]
 assert "body line 5" in out[5], "unique body text must survive"
 assert all("101722" not in p for p in out)
 
-figs = index_figures([
-    "some prose\n**Fig. 1.**\nDevelopment of reading fluency by group.",
-    "Fig. 1, childhood grouping still appears relevant here\n**Table 2.** Group demographics.",
-    "## FIGURE 3 | Grand average ERPs broken down by age group.",
-])
+figs = index_figures(
+    [
+        "some prose\n**Fig. 1.**\nDevelopment of reading fluency by group.",
+        "Fig. 1, childhood grouping still appears relevant here\n**Table 2.** Group demographics.",
+        "## FIGURE 3 | Grand average ERPs broken down by age group.",
+    ]
+)
 ids = [f["id"] for f in figs]
 assert ids == ["Fig. 1", "Table 2", "FIGURE 3"], ids
 assert figs[0]["page"] == 1 and figs[1]["page"] == 2
 assert "Grand average" in figs[2]["caption"], "Frontiers pipe captions must parse"
 assert "reading fluency" in figs[0]["caption"], "split caption must pull the next line"
-assert not any("childhood grouping" in f["caption"] for f in figs), \
+assert not any("childhood grouping" in f["caption"] for f in figs), (
     "in-text mention ('Fig. 1, ...') must not be taken as the caption"
+)
 
 # --- reference splitting -----------------------------------------------------
 # Prose that cites heavily is the thing the shape detector must never eat. Real
@@ -71,12 +75,14 @@ assert is_primary(clean, [], "") == (True, True), "a methods heading decides it 
 # Brain and Cognition: the real headings never reached `headings`, only table cells did.
 junk = ["Brain and Cognition", "article info abstract", "Controls vs. ADHD", "F Value"]
 study = "Forty children took part. All parents gave written consent before testing."
-assert is_primary(junk, [], study) == (True, False), \
+assert is_primary(junk, [], study) == (True, False), (
     "consent prose must rescue the branch when the headings are junk, and say so"
+)
 
 review = "This review summarises twenty years of microstate research in schizophrenia."
-assert is_primary(junk, [], review) == (False, False), \
+assert is_primary(junk, [], review) == (False, False), (
     "a review with no methods heading and no consent stays synthesis"
+)
 
 # Shredded small caps: "MA D ME TH ODS". The de-spaced probe still runs first.
 assert is_primary(["MA D ME TH ODS"], ["MA D ME TH ODS"], "") == (True, True)

@@ -3,7 +3,7 @@
 __version__ = "6.0.0"
 
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
-from easy_paper.ir_schema import IRValidationError, SCHEMA_VERSION, validate_ir
+from easy_paper.ir_schema import SCHEMA_VERSION, IRValidationError, validate_ir
 
 __all__ = [
     "__version__",

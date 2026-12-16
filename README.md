@@ -24,12 +24,20 @@ A **Dual-Execution Shared JSON IR (`guide-ir/v6`)** academic paper reading-guide
 
 ## Installation
 
-Locked runtime dependencies (4 packages, no WeasyPrint / GTK):
+Locked runtime dependencies (4 packages, no WeasyPrint / GTK / MinerU / Tesseract):
 
 ```bash
+# Option 1: Install from a pinned release tag or wheel (recommended for reproducible setups)
+python -m pip install "git+https://github.com/lehu20001216-cpu/easy-paper.git@v6.0.0"
+# Or download the verified wheel + SHA256SUMS.txt from GitHub Releases:
+#   sha256sum -c SHA256SUMS.txt
+#   python -m pip install easy_paper-6.0.0-py3-none-any.whl
+
+# Option 2: Install from a local checkout
 python -m pip install -r requirements.txt
-# or editable install to register the `easy-paper` CLI command:
-python -m pip install -e .
+# or install the package & `easy-paper` CLI command:
+python -m pip install .          # standard wheel install
+python -m pip install -e .       # editable development install
 ```
 
 Runtime dependencies: `pdf-inspector`, `pymupdf`, `pillow`, `typst`.
@@ -38,14 +46,27 @@ Runtime dependencies: `pdf-inspector`, `pymupdf`, `pillow`, `typst`.
 
 ### 1. Layer 1 — Prepare (0-token extraction + key page PNGs + handoff bundle)
 
+`<source>` can be a **local PDF path**, an **arXiv ID** (`2401.12345`, `arXiv:2401.12345v2`), an **arXiv URL** (`https://arxiv.org/abs/...` or `https://arxiv.org/pdf/...`), or a **direct `https://.../paper.pdf` URL** (downloaded via stdlib `urllib.request` with PDF magic-bytes verification, zero extra dependencies):
+
 ```bash
 python -m easy_paper prepare /path/to/paper.pdf --out output/extracted --dpi 200
+# or directly from arXiv / HTTPS URL:
+python -m easy_paper prepare 2401.12345 --out output/extracted
+python -m easy_paper prepare https://arxiv.org/abs/2401.12345 --out output/extracted
 ```
 
 Outputs `output/extracted/<slug>-<sha256[:6]>/`:
 - `raw.md`, `body.md`, `refs.md`, `figures.json`, `meta.json` (preserving all `pdf2md.py` extraction protections)
-- `pages/page-XXX.png` (key figure/table pages rendered via PyMuPDF)
-- `handoff/` (copy-paste-ready bundle with `body.md`, `meta.json`, `figures.json`, key `page-*.png`, pre-filled `PROMPT.md`, and `README_HANDOFF.txt`)
+- `pages/page-XXX.png` (key figure/table pages **plus all `pages_needing_ocr` scanned pages**, automatically rendered via PyMuPDF for direct Layer 2 vision-model reading)
+- `handoff/` (copy-paste-ready bundle with `body.md`, `meta.json`, `figures.json`, key/OCR `page-*.png`, pre-filled `PROMPT.md`, and `README_HANDOFF.txt`)
+
+### 1b. Cross-Platform In-Process Batch Prepare
+
+Process an entire folder of PDFs in a single Python process with per-file error isolation and a summary table (replaces the removed Windows-only `batch_scan.ps1`):
+
+```bash
+python -m easy_paper batch ./papers --out output/extracted --recursive --json-summary output/batch-summary.json
+```
 
 ### 2. Layer 2 — Generate `guide-ir.json`
 
@@ -81,12 +102,13 @@ Every compiled PDF includes a **Socratic Tutor** section with paper-specific dee
 - If you generated the guide with **`web-skill/SKILL.md`** in Web Gemini / a Gemini Gem, simply continue in the same chat — ask to start Socratic Q&A or paste your drafted English micro-exercise sentences for evidence-grounded grading.
 - If you used a local agent, pass your compiled PDF or `guide-ir.json` along with your drafted English responses to `socratic-tutor`.
 
-## Running Tests
+## Running Tests & Lint
 
 ```bash
+ruff check .
+ruff format --check .
 python test_pdf2md.py
-python -m unittest test_regressions.py
-python -m unittest test_v6.py
+python -m unittest discover -s . -p "test_*.py"
 ```
 
 ## Credits and License

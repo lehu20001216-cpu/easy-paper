@@ -1,4 +1,5 @@
 """Strict schema validation and normalization for guide-ir/v6."""
+
 from __future__ import annotations
 
 import copy
@@ -72,9 +73,7 @@ def _is_table_scalar(val: Any) -> bool:
 
 def _validate_optional_str(obj: dict[str, Any], key: str, path: str, errors: list[str]) -> None:
     if key in obj and obj[key] is not None and not isinstance(obj[key], str):
-        errors.append(
-            f"{path}: must be a string or null (got {type(obj[key]).__name__})"
-        )
+        errors.append(f"{path}: must be a string or null (got {type(obj[key]).__name__})")
 
 
 def _validate_str_list(obj: dict[str, Any], key: str, path: str, errors: list[str]) -> list[str]:
@@ -112,6 +111,7 @@ def _validate_table(table: Any, path: str, errors: list[str]) -> dict[str, Any] 
 
     raw_rows = table.get("rows")
     norm_rows: list[list[Any]] = []
+    ncols = len(norm_headers)
     if raw_rows is None:
         norm_rows = []
     elif not isinstance(raw_rows, list):
@@ -131,6 +131,13 @@ def _validate_table(table: Any, path: str, errors: list[str]) -> dict[str, Any] 
                     errors.append(
                         f"{path}.rows[{ridx}][{cidx}]: must be a string, number, or null "
                         f"(got {type(cell).__name__})"
+                    )
+            if ncols > 0:
+                if len(norm_row) < ncols:
+                    norm_row.extend(["—"] * (ncols - len(norm_row)))
+                elif len(norm_row) > ncols:
+                    errors.append(
+                        f"{path}.rows[{ridx}]: has {len(norm_row)} cells, exceeding {ncols} headers"
                     )
             norm_rows.append(norm_row)
 
@@ -219,7 +226,9 @@ def _validate_bbox(bbox: Any, path: str, errors: list[str]) -> list[float] | Non
         errors.append(f"{path}: y0 ({y0}) must be strictly less than y1 ({y1})")
         ok = False
     elif (y1 - y0) < MIN_BBOX_SPAN:
-        errors.append(f"{path}: bbox height ({y1 - y0:.4f}) is smaller than minimum {MIN_BBOX_SPAN}")
+        errors.append(
+            f"{path}: bbox height ({y1 - y0:.4f}) is smaller than minimum {MIN_BBOX_SPAN}"
+        )
         ok = False
     return [x0, y0, x1, y1] if ok else None
 
@@ -243,9 +252,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
 
     # 1. Schema version
     if data.get("schema") != SCHEMA_VERSION:
-        errors.append(
-            f"schema: expected {SCHEMA_VERSION!r}, got {data.get('schema')!r}"
-        )
+        errors.append(f"schema: expected {SCHEMA_VERSION!r}, got {data.get('schema')!r}")
 
     # 2. Paper metadata
     paper = data.get("paper")
@@ -264,7 +271,11 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             )
 
         authors = paper.get("authors")
-        if not isinstance(authors, list) or not authors or not all(_is_nonempty_str(a) for a in authors):
+        if (
+            not isinstance(authors, list)
+            or not authors
+            or not all(_is_nonempty_str(a) for a in authors)
+        ):
             errors.append("paper.authors: must be a non-empty list of strings")
 
         if "n_pages" in paper and paper["n_pages"] is not None:
@@ -300,7 +311,9 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
         else:
             normalized_tags = []
             for idx, tag in enumerate(tags):
-                norm = _normalize_epistemic_tag(tag, f"executive_brief.epistemic_tags[{idx}]", errors)
+                norm = _normalize_epistemic_tag(
+                    tag, f"executive_brief.epistemic_tags[{idx}]", errors
+                )
                 if norm:
                     normalized_tags.append(norm)
             brief["epistemic_tags"] = normalized_tags
@@ -385,9 +398,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             if not _is_nonempty_str(ax.get("summary")):
                 errors.append(f"{ap}.summary: required non-empty string")
             if "epistemic_tag" in ax and ax["epistemic_tag"] is not None:
-                norm = _normalize_epistemic_tag(
-                    ax["epistemic_tag"], f"{ap}.epistemic_tag", errors
-                )
+                norm = _normalize_epistemic_tag(ax["epistemic_tag"], f"{ap}.epistemic_tag", errors)
                 if norm:
                     ax["epistemic_tag"] = norm
             _validate_optional_review_attribution(ax, ap, errors)

@@ -1,11 +1,12 @@
 """Data preservation and repeat-run regressions; no PDF dependency required."""
+
 import contextlib
 import io
 import json
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 import pdf2md
@@ -14,13 +15,14 @@ from save_guide import save_guide
 
 class ExtractionTests(unittest.TestCase):
     def test_short_documents_preserve_all_text(self):
-        for pages in (["# Paper\nWe measured 42 participants.\nNo effect."],
-                      ["Title\nRepeated result", "Title\nRepeated result"]):
+        for pages in (
+            ["# Paper\nWe measured 42 participants.\nNo effect."],
+            ["Title\nRepeated result", "Title\nRepeated result"],
+        ):
             self.assertEqual(pdf2md.strip_running(pages), (pages, set()))
 
     def test_repeated_interior_text_is_not_a_running_header(self):
-        pages = [f"Journal\nfirst {i}\nShared result\nlast {i}\nFooter"
-                 for i in range(5)]
+        pages = [f"Journal\nfirst {i}\nShared result\nlast {i}\nFooter" for i in range(5)]
         cleaned, junk = pdf2md.strip_running(pages)
         self.assertEqual(junk, {"Journal", "Footer"})
         self.assertTrue(all("Shared result" in page for page in cleaned))
@@ -31,10 +33,12 @@ class ExtractionTests(unittest.TestCase):
         self.assertTrue(all(page.count("Journal") == 1 for page in cleaned))
 
     def test_appendix_after_references_preserves_page_numbers(self):
-        pages = ["# Results\nObserved result.",
-                 "**References**\nSmith, A. (2020). A paper.",
-                 "## Appendix A\nExclusion threshold was 100 microvolts.",
-                 "**Table 1.** Sample sizes\n42 participants"]
+        pages = [
+            "# Results\nObserved result.",
+            "**References**\nSmith, A. (2020). A paper.",
+            "## Appendix A\nExclusion threshold was 100 microvolts.",
+            "**Table 1.** Sample sizes\n42 participants",
+        ]
         body, refs = pdf2md.split_refs(pages)
         self.assertEqual(len(body), 4)
         self.assertIn("Exclusion threshold", body[2])
@@ -44,9 +48,12 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(pdf2md.index_figures(body)[0]["page"], 4)
 
     def test_same_page_figure_after_references_is_retained(self):
-        body, refs = pdf2md.split_refs([
-            "Conclusion.\n**References**\nSmith, A. (2020). A paper.\n"
-            "**Figure 1.** Main result\nPanel A: response difference."])
+        body, refs = pdf2md.split_refs(
+            [
+                "Conclusion.\n**References**\nSmith, A. (2020). A paper.\n"
+                "**Figure 1.** Main result\nPanel A: response difference."
+            ]
+        )
         self.assertIn("Conclusion.", body[0])
         self.assertIn("Panel A", body[0])
         self.assertNotIn("Panel A", refs)
@@ -54,8 +61,8 @@ class ExtractionTests(unittest.TestCase):
     def test_shape_split_restores_post_reference_table(self):
         prose = "\n".join(f"Body line {i}" for i in range(10))
         entries = "\n".join(
-            f"{i}. Smith A, Jones B (2020) A study. Journal 2: 100-120."
-            for i in range(1, 15))
+            f"{i}. Smith A, Jones B (2020) A study. Journal 2: 100-120." for i in range(1, 15)
+        )
         pages = [prose] * 4 + [entries, "Table 1. Results\nForty-two cases"]
         body, refs = pdf2md.split_refs(pages)
         self.assertIn("A study", refs)
@@ -94,7 +101,11 @@ class ExtractionTests(unittest.TestCase):
     def test_review_title_heuristic_overrides_primary_methods_headings(self):
         self.assertEqual(
             pdf2md.is_primary(
-                ["Analysis of EEG microstates as biomarkers in neuropsychological processes – Review", "2. Methods", "3. Results"],
+                [
+                    "Analysis of EEG microstates as biomarkers in neuropsychological processes – Review",
+                    "2. Methods",
+                    "3. Results",
+                ],
                 [],
                 "All studies were screened following PRISMA.",
             ),
@@ -128,14 +139,19 @@ class PipelineTests(unittest.TestCase):
         self.pdf.write_bytes(b"fixture bytes; extraction is mocked")
         self.extractor = Mock()
         self.extractor.classify_pdf.return_value = SimpleNamespace(
-            page_count=4, pdf_type="mixed", confidence=0.8, pages_needing_ocr=[2])
-        self.pages = ["Journal\n# Results\n42 participants\nFooter",
-                      "Journal\nUnrecognized extracted material\nFooter",
-                      "Journal\n**References**\nSmith, A. (2020). A paper.\nFooter",
-                      "Journal\n## Appendix A\nTable 1. Sample\n42 participants\nFooter"]
+            page_count=4, pdf_type="mixed", confidence=0.8, pages_needing_ocr=[2]
+        )
+        self.pages = [
+            "Journal\n# Results\n42 participants\nFooter",
+            "Journal\nUnrecognized extracted material\nFooter",
+            "Journal\n**References**\nSmith, A. (2020). A paper.\nFooter",
+            "Journal\n## Appendix A\nTable 1. Sample\n42 participants\nFooter",
+        ]
         self.extractor.extract_pages_markdown.return_value = SimpleNamespace(
             pages=[SimpleNamespace(markdown=p) for p in self.pages],
-            pages_with_columns=[], pages_with_tables=[4])
+            pages_with_columns=[],
+            pages_with_tables=[4],
+        )
         patcher = patch.object(pdf2md, "load_extractor", return_value=self.extractor)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -148,8 +164,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_raw_text_and_tail_figure_are_preserved(self):
         dest, output = self.run_pipeline()
-        self.assertEqual((dest / "raw.md").read_text("utf-8"),
-                         pdf2md.page_markdown(self.pages))
+        self.assertEqual((dest / "raw.md").read_text("utf-8"), pdf2md.page_markdown(self.pages))
         self.assertIn("Appendix A", (dest / "body.md").read_text("utf-8"))
         self.assertEqual(json.loads((dest / "figures.json").read_text("utf-8"))[0]["page"], 4)
         self.assertIn("need OCR", output)
@@ -193,10 +208,14 @@ class SaveTests(unittest.TestCase):
             for text in ("Original\n> My notes", "Second draft", "Third draft"):
                 draft.write_text(text, "utf-8")
                 paths.append(save_guide(draft, target))
-            self.assertEqual([p.name for p in paths],
-                             ["author-year.md", "author-year-r2.md", "author-year-r3.md"])
-            self.assertEqual([p.read_text("utf-8") for p in paths],
-                             ["Original\n> My notes", "Second draft", "Third draft"])
+            self.assertEqual(
+                [p.name for p in paths],
+                ["author-year.md", "author-year-r2.md", "author-year-r3.md"],
+            )
+            self.assertEqual(
+                [p.read_text("utf-8") for p in paths],
+                ["Original\n> My notes", "Second draft", "Third draft"],
+            )
 
 
 if __name__ == "__main__":

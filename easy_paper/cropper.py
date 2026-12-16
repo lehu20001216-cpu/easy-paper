@@ -1,8 +1,9 @@
 """PyMuPDF page rendering and lossless high-DPI figure/table cropping with Pillow."""
+
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from PIL import Image
 
@@ -13,10 +14,12 @@ def load_pymupdf():
     """Import pymupdf cleanly (avoiding fitz deprecation warning on PyMuPDF 2.x)."""
     try:
         import pymupdf
+
         return pymupdf
     except ImportError:
         try:
             import fitz
+
             return fitz
         except ImportError as error:
             raise SystemExit(

@@ -153,7 +153,13 @@
   let headers = get_list(tbl, "headers")
   let rows = get_list(tbl, "rows")
   if headers.len() > 0 {
-    let col_spec = range(headers.len()).map(i => if i == headers.len() - 1 { 1fr } else { auto })
+    let ncols = headers.len()
+    let norm_rows = rows.map(row => {
+      let r = if row == none { () } else { row }
+      let trimmed = if r.len() > ncols { r.slice(0, ncols) } else { r }
+      trimmed + range(ncols - trimmed.len()).map(_ => "—")
+    })
+    let col_spec = range(ncols).map(i => if i == ncols - 1 { 1fr } else { auto })
     v(5pt)
     table(
       columns: col_spec,
@@ -161,7 +167,7 @@
       align: left + top,
       stroke: (x, y) => (
         top: if y == 0 { 0.9pt + c_rule_dark } else if y == 1 { 0.45pt + c_ink_soft } else { none },
-        bottom: if y == rows.len() { 0.9pt + c_rule_dark } else { none },
+        bottom: if y == norm_rows.len() { 0.9pt + c_rule_dark } else { none },
         left: none,
         right: none,
       ),
@@ -172,7 +178,7 @@
         fill: c_ink,
         if h == none { "—" } else { str(h) },
       )),
-      ..rows.flatten().map(cell => text(
+      ..norm_rows.flatten().map(cell => text(
         font: serif_fonts,
         size: 8.1pt,
         fill: c_ink,

@@ -1,4 +1,5 @@
-"""CLI entrypoint for easy-paper v6 (`prepare`, `compile`, `validate`)."""
+"""CLI entrypoint for easy-paper v6 (`prepare`, `batch`, `compile`, `validate`)."""
+
 from __future__ import annotations
 
 import argparse
@@ -6,12 +7,14 @@ import json
 import sys
 from pathlib import Path
 
+import pdf2md
+from easy_paper.batch import batch_prepare, format_batch_summary
 from easy_paper.compiler import CompilationError, compile_from_text
 from easy_paper.cropper import DEFAULT_PADDING
+from easy_paper.fetch import FetchError
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
-from easy_paper.ir_schema import IRValidationError, SCHEMA_VERSION, validate_ir
+from easy_paper.ir_schema import SCHEMA_VERSION, IRValidationError, validate_ir
 from easy_paper.prepare import prepare_paper
-import pdf2md
 
 
 def _parse_pages_arg(spec: str | None) -> list[int] | None:
@@ -74,10 +77,31 @@ def cmd_prepare(args: argparse.Namespace) -> int:
             all_pages=args.all_pages,
             explicit_pages=explicit_pages,
         )
-    except (FileNotFoundError, OSError, RuntimeError) as err:
+    except (FetchError, FileNotFoundError, OSError, RuntimeError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
     return 0
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    try:
+        summary = batch_prepare(
+            directory=args.directory,
+            out_root=args.out,
+            dpi=args.dpi,
+            force=args.force,
+            recursive=args.recursive,
+            all_pages=args.all_pages,
+            json_summary=args.json_summary,
+        )
+    except (FileNotFoundError, OSError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
+    print(format_batch_summary(summary))
+    if args.json_summary:
+        print(f"JSON summary written: {args.json_summary}")
+    return 0 if summary["failed"] == 0 else 1
 
 
 def cmd_compile(args: argparse.Namespace) -> int:
@@ -146,7 +170,10 @@ def build_parser() -> argparse.ArgumentParser:
         "prepare",
         help="0-token PDF extraction, key-page PNG rendering, and handoff/ bundle generation",
     )
-    p_prep.add_argument("pdf", help="Path to source academic PDF")
+    p_prep.add_argument(
+        "pdf",
+        help="Local PDF path, arXiv ID (e.g. 2401.12345), arXiv URL, or direct HTTPS PDF URL",
+    )
     p_prep.add_argument("--out", default="output/extracted", help="Output root directory")
     p_prep.add_argument("--dpi", type=int, default=200, help="PNG render DPI for VLM inspection")
     p_prep.add_argument("--force", action="store_true", help="Bypass extraction cache")
@@ -154,21 +181,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--pages", help="Explicit 1-based pages to render (e.g. '1,3-5')")
     p_prep.set_defaults(func=cmd_prepare)
 
+    p_batch = sub.add_parser(
+        "batch",
+        help="In-process batch prepare across a directory of PDFs with error isolation",
+    )
+    p_batch.add_argument("directory", help="Directory containing PDF files")
+    p_batch.add_argument("--out", default="output/extracted", help="Output root directory")
+    p_batch.add_argument("--dpi", type=int, default=200, help="PNG render DPI for VLM inspection")
+    p_batch.add_argument("--force", action="store_true", help="Bypass extraction cache")
+    p_batch.add_argument(
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Scan subdirectories recursively for PDFs",
+    )
+    p_batch.add_argument("--all-pages", action="store_true", help="Render every PDF page to PNG")
+    p_batch.add_argument(
+        "--json-summary",
+        default=None,
+        help="Optional path to write structured JSON batch summary",
+    )
+    p_batch.set_defaults(func=cmd_batch)
+
     p_comp = sub.add_parser(
         "compile",
         help="Extract & validate guide-ir/v6 JSON, crop figures, and compile Typst PDF",
     )
-    p_comp.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
+    p_comp.add_argument(
+        "ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)"
+    )
     p_comp.add_argument("--pdf", help="Path to source PDF for high-DPI figure cropping")
     p_comp.add_argument("--extracted", help="Extracted folder from `prepare` (auto-resolves --pdf)")
     p_comp.add_argument("--out", help="Target PDF path (versioned as -r2.pdf if exists)")
     p_comp.add_argument("--dpi", type=int, default=300, help="Crop DPI for embedded figures")
-    p_comp.add_argument("--padding", type=float, default=DEFAULT_PADDING, help="Normalized bbox padding")
-    p_comp.add_argument("--keep-build-dir", help="Optional directory to preserve Typst build artifacts")
+    p_comp.add_argument(
+        "--padding", type=float, default=DEFAULT_PADDING, help="Normalized bbox padding"
+    )
+    p_comp.add_argument(
+        "--keep-build-dir", help="Optional directory to preserve Typst build artifacts"
+    )
     p_comp.set_defaults(func=cmd_compile)
 
     p_val = sub.add_parser("validate", help="Extract and validate a guide-ir/v6 JSON payload")
-    p_val.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
+    p_val.add_argument(
+        "ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)"
+    )
     p_val.add_argument("--n-pages", type=int, default=None, help="Authoritative PDF page count")
     p_val.set_defaults(func=cmd_validate)
 

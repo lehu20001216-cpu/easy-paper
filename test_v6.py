@@ -1,4 +1,5 @@
 """Comprehensive unit and end-to-end tests for easy-paper v6."""
+
 from __future__ import annotations
 
 import copy
@@ -6,13 +7,18 @@ import io
 import json
 import re
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image
 
-from easy_paper.cli import build_parser, main as cli_main
+import pdf2md
+from easy_paper.batch import batch_prepare
+from easy_paper.cli import build_parser
+from easy_paper.cli import main as cli_main
 from easy_paper.compiler import compile_from_text, compile_ir_to_pdf
 from easy_paper.cropper import (
     DEFAULT_PADDING,
@@ -21,17 +27,28 @@ from easy_paper.cropper import (
     load_pymupdf,
     render_key_pages,
 )
+from easy_paper.fetch import (
+    FetchError,
+    download_pdf,
+    is_remote_source,
+    normalize_source_url,
+)
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
 from easy_paper.ir_schema import (
     EPISTEMIC_TAGS,
-    IRValidationError,
     PAPER_TYPES,
     REVIEW_ATTRIBUTIONS,
     SCHEMA_VERSION,
     WRITING_MOVE_TYPES,
+    IRValidationError,
     validate_ir,
 )
-from easy_paper.prepare import prepare_paper
+from easy_paper.prepare import (
+    build_prefilled_prompt,
+    load_prompt_template,
+    prepare_paper,
+    select_key_pages,
+)
 from save_guide import save_guide
 
 
@@ -48,7 +65,9 @@ def _make_sample_academic_pdf(dest: Path, *, review: bool = False) -> Path:
         else "Age-Related Modulation of Cognitive Control ERP Components in Go/NoGo Tasks"
     )
     p1.insert_text((50, 70), title, fontsize=14)
-    p1.insert_text((50, 100), "Jane Doe, Wei Zhang (2026) · Journal of Cognitive Neuroscience", fontsize=10)
+    p1.insert_text(
+        (50, 100), "Jane Doe, Wei Zhang (2026) · Journal of Cognitive Neuroscience", fontsize=10
+    )
     p1.insert_text((50, 140), "1. Introduction", fontsize=12)
     p1.insert_text(
         (50, 165),
@@ -61,15 +80,19 @@ def _make_sample_academic_pdf(dest: Path, *, review: bool = False) -> Path:
 
     # Page 2: Vector chart (Fig. 1) + caption
     p2 = doc.new_page(width=595, height=842)
-    p2.insert_text((50, 60), "2. Results" if not review else "2. Taxonomy of Theoretical Schools", fontsize=12)
+    p2.insert_text(
+        (50, 60), "2. Results" if not review else "2. Taxonomy of Theoretical Schools", fontsize=12
+    )
     chart_rect = pymupdf.Rect(60, 110, 535, 360)
     p2.draw_rect(chart_rect, color=(0.1, 0.2, 0.4), fill=(0.95, 0.97, 1.0), width=1.5)
     p2.draw_line((110, 320), (500, 320), color=(0, 0, 0), width=1.2)
     p2.draw_line((110, 140), (110, 320), color=(0, 0, 0), width=1.2)
     bar_colors = [(0.15, 0.45, 0.75), (0.85, 0.45, 0.15), (0.15, 0.65, 0.55)]
     bar_heights = [110, 155, 85]
-    bar_labels = ["Young", "Middle", "Older"] if not review else ["School A", "School B", "School C"]
-    for idx, (h, col, lbl) in enumerate(zip(bar_heights, bar_colors, bar_labels)):
+    bar_labels = (
+        ["Young", "Middle", "Older"] if not review else ["School A", "School B", "School C"]
+    )
+    for idx, (h, col, lbl) in enumerate(zip(bar_heights, bar_colors, bar_labels, strict=True)):
         x0 = 155 + idx * 115
         r = pymupdf.Rect(x0, 320 - h, x0 + 60, 320)
         p2.draw_rect(r, color=col, fill=col)
@@ -197,7 +220,12 @@ def _sample_empirical_ir(n_pages: int = 3) -> dict:
                 "headers": ["成分 Component", "核心指标", "统计量", "边界备注"],
                 "rows": [
                     ["NoGo-P300", "前额叶波幅", "η² = 0.24, p < 10⁻³", "横断面相关，未控教育年限"],
-                    ["NoGo-N2", "组别×条件交互", "F(2,117) = 1.42, p = .25", "未检出差异 ≠ 排除差异"],
+                    [
+                        "NoGo-N2",
+                        "组别×条件交互",
+                        "F(2,117) = 1.42, p = .25",
+                        "未检出差异 ≠ 排除差异",
+                    ],
                 ],
             },
         },
@@ -387,10 +415,8 @@ class TestIRExtraction(unittest.TestCase):
     def test_multiple_blocks_prefers_guide_ir(self):
         payload = _sample_review_ir()
         raw = (
-            "先展示一个小配置：\n```json\n{\"note\": \"example\"}\n```\n"
-            "以下是完整的精读指南 IR：\n```\n"
-            + json.dumps(payload, ensure_ascii=False)
-            + "\n```\n"
+            '先展示一个小配置：\n```json\n{"note": "example"}\n```\n'
+            "以下是完整的精读指南 IR：\n```\n" + json.dumps(payload, ensure_ascii=False) + "\n```\n"
         )
         parsed = extract_ir_json(raw)
         self.assertEqual(parsed["paper"]["paper_type"], "review")
@@ -522,7 +548,9 @@ class TestIRSchemaValidation(unittest.TestCase):
         ir_null = _sample_empirical_ir(n_pages=3)
         ir_null["methodology_or_framework"]["table"] = {"headers": None, "rows": None}
         norm_null = validate_ir(ir_null, n_pages=3)
-        self.assertEqual(norm_null["methodology_or_framework"]["table"], {"headers": [], "rows": []})
+        self.assertEqual(
+            norm_null["methodology_or_framework"]["table"], {"headers": [], "rows": []}
+        )
 
         for bad_table in (
             "not-a-dict",
@@ -612,7 +640,9 @@ class TestCropper(unittest.TestCase):
             self.assertEqual(len(pngs), 1)
             self.assertTrue(pngs[0].is_file())
 
-            cropped = crop_figure(pdf, page=2, bbox=[0.09, 0.12, 0.91, 0.44], out_path=root / "crop.png", dpi=200)
+            cropped = crop_figure(
+                pdf, page=2, bbox=[0.09, 0.12, 0.91, 0.44], out_path=root / "crop.png", dpi=200
+            )
             self.assertTrue(cropped.is_file())
             with Image.open(cropped) as im:
                 self.assertGreater(im.width, 400)
@@ -666,7 +696,11 @@ class TestCompileEndToEnd(unittest.TestCase):
 
             # 1. Empirical paper (wrapped in prose + ```json fence)
             emp_pdf = _make_sample_academic_pdf(root / "empirical.pdf", review=False)
-            emp_raw = "以下是模型输出：\n```json\n" + json.dumps(_sample_empirical_ir(), ensure_ascii=False) + "\n```\n完成！"
+            emp_raw = (
+                "以下是模型输出：\n```json\n"
+                + json.dumps(_sample_empirical_ir(), ensure_ascii=False)
+                + "\n```\n完成！"
+            )
             out_emp, warn_emp = compile_from_text(
                 emp_raw,
                 output_pdf=root / "guides" / "empirical-guide.pdf",
@@ -719,7 +753,9 @@ class TestCompileEndToEnd(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             ir_file = root / "guide-ir.json"
-            ir_file.write_text(json.dumps(_sample_review_ir(), ensure_ascii=False), encoding="utf-8")
+            ir_file.write_text(
+                json.dumps(_sample_review_ir(), ensure_ascii=False), encoding="utf-8"
+            )
             rc = cli_main(["validate", str(ir_file), "--n-pages", "3"])
             self.assertEqual(rc, 0)
 
@@ -876,6 +912,235 @@ class TestWebSkillAndPromptSync(unittest.TestCase):
                 )
                 self.assertEqual(warnings, [], f"{path.name} compiled with warnings: {warnings}")
                 self.assertTrue(out_pdf.is_file())
+
+
+class TestRaggedTableAndPackaging(unittest.TestCase):
+    def test_short_table_row_is_padded_and_compiles_cleanly(self):
+        ir = _sample_empirical_ir()
+        ir["methodology_or_framework"]["table"] = {
+            "headers": ["成分", "指标", "统计量", "边界"],
+            "rows": [
+                ["NoGo-P300", "前额叶波幅"],  # short row -> padded with two em-dashes
+                ["NoGo-N2", "交互项", None, "未检出差异"],
+            ],
+        }
+        validated = validate_ir(ir)
+        rows = validated["methodology_or_framework"]["table"]["rows"]
+        self.assertEqual(rows[0], ["NoGo-P300", "前额叶波幅", "—", "—"])
+        self.assertEqual(rows[1], ["NoGo-N2", "交互项", "—", "未检出差异"])
+
+        with TemporaryDirectory() as tmp:
+            out_pdf, warnings = compile_ir_to_pdf(
+                validated,
+                output_pdf=Path(tmp) / "ragged-padded.pdf",
+                pdf_path=None,
+            )
+            self.assertEqual(warnings, [])
+            self.assertTrue(out_pdf.is_file())
+
+    def test_overlong_table_row_rejected_by_validator(self):
+        ir = _sample_empirical_ir()
+        ir["methodology_or_framework"]["table"] = {
+            "headers": ["Col A", "Col B"],
+            "rows": [["v1", "v2", "extra_col"]],
+        }
+        with self.assertRaises(IRValidationError) as ctx:
+            validate_ir(ir)
+        self.assertIn("exceeding 2 headers", str(ctx.exception))
+
+    def test_packaged_layer2_prompt_loads_and_matches_root_prompt(self):
+        root_prompt = (
+            Path(__file__).resolve().parent / "prompts" / "layer2_web_prompt.md"
+        ).read_text(encoding="utf-8")
+        pkg_prompt = (
+            Path(__file__).resolve().parent / "easy_paper" / "prompts" / "layer2_web_prompt.md"
+        ).read_text(encoding="utf-8")
+        loaded = load_prompt_template()
+        self.assertEqual(pkg_prompt, root_prompt)
+        self.assertEqual(loaded, pkg_prompt)
+        self.assertIn(SCHEMA_VERSION, loaded)
+
+
+class TestScannedOcrVisionFallback(unittest.TestCase):
+    def test_select_key_pages_always_includes_all_ocr_pages(self):
+        meta = {
+            "n_pages": 20,
+            "pages_needing_ocr": [2, 5, 14, 19],
+            "pages_with_tables": [3, 4],
+        }
+        figures = [{"id": f"Fig. {i}", "page": i} for i in range(1, 16)]
+        selected = select_key_pages(figures=figures, meta=meta, max_pages=6)
+        # All 4 OCR pages must be present even with tight max_pages=6
+        for p in (2, 5, 14, 19):
+            self.assertIn(p, selected)
+        self.assertEqual(len(selected), 6)
+
+    def test_prepare_auto_renders_ocr_pages_into_handoff_and_prompt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf = _make_sample_academic_pdf(root / "scanned.pdf")
+
+            fake_extractor = SimpleNamespace(
+                classify_pdf=lambda _: SimpleNamespace(
+                    page_count=3,
+                    pdf_type="scanned",
+                    confidence=0.95,
+                    pages_needing_ocr=[1, 3],
+                ),
+                extract_pages_markdown=lambda _: SimpleNamespace(
+                    pages=[
+                        SimpleNamespace(markdown=""),
+                        SimpleNamespace(markdown="Page 2 text only"),
+                        SimpleNamespace(markdown=""),
+                    ],
+                    pages_with_columns=[],
+                    pages_with_tables=[],
+                ),
+            )
+            with patch.object(pdf2md, "load_extractor", return_value=fake_extractor):
+                extracted_dir = prepare_paper(pdf, out_root=root / "extracted", dpi=100)
+
+            handoff = extracted_dir / "handoff"
+            self.assertTrue((handoff / "page-001.png").is_file())
+            self.assertTrue((handoff / "page-003.png").is_file())
+            prompt_text = (handoff / "PROMPT.md").read_text(encoding="utf-8")
+            self.assertIn("pages_needing_ocr", prompt_text)
+            self.assertIn("PDF p. 1, 3", prompt_text)
+
+    def test_build_prefilled_prompt_omits_ocr_note_when_no_ocr_pages(self):
+        prompt = build_prefilled_prompt(
+            meta={"n_pages": 3, "pdf_kind": "text_based", "pages_needing_ocr": [], "warnings": []},
+            figures=[],
+            rendered_pages=[Path("page-001.png")],
+        )
+        self.assertNotIn("pages_needing_ocr", prompt)
+
+
+class TestFetchRemoteSources(unittest.TestCase):
+    def test_arxiv_and_url_normalization(self):
+        self.assertTrue(is_remote_source("2401.12345"))
+        self.assertTrue(is_remote_source("arXiv:2401.12345v2"))
+        self.assertTrue(is_remote_source("https://arxiv.org/abs/2401.12345"))
+        self.assertTrue(is_remote_source("https://example.org/papers/demo.pdf"))
+        self.assertFalse(is_remote_source("local/paper.pdf"))
+
+        self.assertEqual(
+            normalize_source_url("2401.12345"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("arXiv:2401.12345v2"),
+            ("https://arxiv.org/pdf/2401.12345v2.pdf", "arxiv-2401.12345v2.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://arxiv.org/abs/2401.12345"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://arxiv.org/pdf/2401.12345.pdf"),
+            ("https://arxiv.org/pdf/2401.12345.pdf", "arxiv-2401.12345.pdf"),
+        )
+        self.assertEqual(
+            normalize_source_url("https://example.org/files/my-study.pdf"),
+            ("https://example.org/files/my-study.pdf", "my-study.pdf"),
+        )
+        with self.assertRaises(FetchError):
+            normalize_source_url("ftp://example.org/paper.pdf")
+
+    def test_download_pdf_validates_magic_bytes_and_rejects_html(self):
+        class _FakeResp:
+            def __init__(self, payload: bytes):
+                self._buf = io.BytesIO(payload)
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch(
+                "easy_paper.fetch.urllib.request.urlopen",
+                return_value=_FakeResp(b"%PDF-1.7\n%mock pdf bytes\n"),
+            ) as mock_open:
+                saved = download_pdf("2401.12345", dest_dir=root)
+                self.assertTrue(saved.is_file())
+                self.assertEqual(saved.name, "arxiv-2401.12345.pdf")
+                self.assertTrue(saved.read_bytes().startswith(b"%PDF-"))
+                req = mock_open.call_args[0][0]
+                self.assertEqual(req.full_url, "https://arxiv.org/pdf/2401.12345.pdf")
+                self.assertIn("easy-paper", req.get_header("User-agent"))
+
+            with (
+                patch(
+                    "easy_paper.fetch.urllib.request.urlopen",
+                    return_value=_FakeResp(b"<html><body>Not Found</body></html>"),
+                ),
+                self.assertRaises(FetchError) as ctx,
+            ):
+                download_pdf("https://example.org/not-a-pdf.pdf", dest_dir=root)
+            self.assertIn("%PDF-", str(ctx.exception))
+
+
+class TestBatchCLI(unittest.TestCase):
+    def test_batch_in_process_multi_pdf_and_error_isolation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdf_dir = root / "papers"
+            sub_dir = pdf_dir / "nested"
+            sub_dir.mkdir(parents=True)
+
+            _make_sample_academic_pdf(pdf_dir / "good-empirical.pdf", review=False)
+            _make_sample_academic_pdf(sub_dir / "good-review.pdf", review=True)
+            (pdf_dir / "corrupt.pdf").write_bytes(b"not a valid pdf")
+
+            summary_path = root / "summary.json"
+            out_dir = root / "extracted"
+
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = cli_main(
+                    [
+                        "batch",
+                        str(pdf_dir),
+                        "--out",
+                        str(out_dir),
+                        "--dpi",
+                        "100",
+                        "--recursive",
+                        "--json-summary",
+                        str(summary_path),
+                    ]
+                )
+
+            # 1 corrupt PDF failed, 2 valid PDFs succeeded -> non-zero exit code with isolation
+            self.assertEqual(rc, 1)
+            self.assertIn("2/3 succeeded", stdout_buf.getvalue())
+            self.assertTrue(summary_path.is_file())
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(summary["total"], 3)
+            self.assertEqual(summary["succeeded"], 2)
+            self.assertEqual(summary["failed"], 1)
+            by_name = {r["name"]: r for r in summary["results"]}
+            self.assertEqual(by_name["good-empirical.pdf"]["status"], "ok")
+            self.assertEqual(by_name["good-review.pdf"]["status"], "ok")
+            self.assertEqual(by_name["corrupt.pdf"]["status"], "error")
+            self.assertTrue(
+                (
+                    Path(by_name["good-empirical.pdf"]["extracted_dir"]) / "handoff" / "PROMPT.md"
+                ).is_file()
+            )
+
+            # Non-recursive run on nested/ only (all valid) returns 0
+            clean_summary = batch_prepare(sub_dir, out_root=out_dir, dpi=100, recursive=False)
+            self.assertEqual(clean_summary["total"], 1)
+            self.assertEqual(clean_summary["succeeded"], 1)
+            self.assertEqual(clean_summary["failed"], 0)
 
 
 if __name__ == "__main__":

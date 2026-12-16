@@ -42,6 +42,12 @@ If an import fails, check which Python interpreter is active before installing (
 
 ```bash
 python -m easy_paper prepare /path/to/paper.pdf --out output/extracted --dpi 200
+# Remote sources are also supported out of the box (stdlib urllib, no extra deps):
+#   python -m easy_paper prepare 2401.12345 --out output/extracted
+#   python -m easy_paper prepare https://arxiv.org/abs/2401.12345 --out output/extracted
+#   python -m easy_paper prepare https://example.org/paper.pdf --out output/extracted
+# For a folder of PDFs (cross-platform in-process batch with error isolation):
+#   python -m easy_paper batch ./papers --out output/extracted --recursive
 ```
 
 Produces `output/extracted/<slug>-<sha256[:6]>/`:
@@ -53,10 +59,10 @@ Produces `output/extracted/<slug>-<sha256[:6]>/`:
 | `refs.md` | Separated bibliography (inspect boundary if tables/appendices follow References) |
 | `figures.json` | Caption index across all PDF pages |
 | `meta.json` | Source SHA-256, `n_pages`, OCR flags, warnings, headings, table pages |
-| `pages/page-XXX.png` | High-DPI PNGs of key figure/table pages for VLM visual inspection & bbox estimation |
+| `pages/page-XXX.png` | High-DPI PNGs of key figure/table pages and all `pages_needing_ocr` scanned pages for VLM visual reading & bbox estimation |
 | `handoff/` | Ready-to-upload Split-Brain bundle (`body.md`, `meta.json`, `figures.json`, `page-*.png`, pre-filled `PROMPT.md`, `README_HANDOFF.txt`) |
 
-**Always read `meta.json` warnings on every run (including cache hits).** Check `pages_needing_ocr`, unsplit references, shredded small-caps headings, and post-reference appendices in `raw.md`.
+**Always read `meta.json` warnings on every run (including cache hits).** When `pages_needing_ocr` is non-empty, `prepare` automatically renders those pages into `handoff/page-*.png` and flags them in `handoff/PROMPT.md` so the Layer 2 vision model can read them directly. Also check unsplit references, shredded small-caps headings, and post-reference appendices in `raw.md`.
 
 ### Step 2: `compile` (Fault-tolerant JSON extraction -> schema validation -> lossless crop -> Typst PDF)
 
