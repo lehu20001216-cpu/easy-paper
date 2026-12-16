@@ -168,12 +168,11 @@
         row-gutter: 5pt,
         ..key_nums.map(kn => {
           let kv = split_metric_kv(kn)
-          block(
-            width: 100%,
+          grid.cell(
             fill: pal.surface,
-            stroke: (top: 0.8pt + pal.accent, bottom: 0.35pt + pal.rule),
+            stroke: (top: 0.8pt + pal.accent, bottom: 0.35pt + pal.rule, left: none, right: none),
             inset: (x: 7pt, y: 4.5pt),
-            breakable: false,
+            align: left + top,
           )[
             #set par(leading: 0.45em)
             #if kv.label != none {
