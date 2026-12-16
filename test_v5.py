@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -15,7 +16,15 @@ from easy_paper.cli import main as cli_main
 from easy_paper.compiler import compile_from_text, compile_ir_to_pdf
 from easy_paper.cropper import clamp_and_pad_bbox, crop_figure, load_pymupdf, render_key_pages
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
-from easy_paper.ir_schema import IRValidationError, SCHEMA_VERSION, validate_ir
+from easy_paper.ir_schema import (
+    EPISTEMIC_TAGS,
+    IRValidationError,
+    PAPER_TYPES,
+    REVIEW_ATTRIBUTIONS,
+    SCHEMA_VERSION,
+    WRITING_MOVE_TYPES,
+    validate_ir,
+)
 from easy_paper.prepare import prepare_paper
 from save_guide import save_guide
 
@@ -667,6 +676,93 @@ class TestCompileEndToEnd(unittest.TestCase):
                 err_out = stderr_buf.getvalue()
                 self.assertIn("ERROR:", err_out)
                 self.assertNotIn("Traceback", err_out)
+
+
+class TestWebSkillAndPromptSync(unittest.TestCase):
+    REPO_ROOT = Path(__file__).resolve().parent
+    WEB_SKILL_DIR = REPO_ROOT / "web-skill"
+    WEB_SKILL_PATH = WEB_SKILL_DIR / "SKILL.md"
+    WEB_PROMPT_PATH = REPO_ROOT / "prompts" / "layer2_web_prompt.md"
+
+    def test_web_skill_exists_with_valid_frontmatter_and_zero_scripts(self):
+        self.assertTrue(self.WEB_SKILL_PATH.is_file(), "web-skill/SKILL.md must exist")
+        self.assertFalse(
+            (self.WEB_SKILL_DIR / "scripts").exists(),
+            "web-skill/ must not contain a scripts/ directory",
+        )
+
+        text = self.WEB_SKILL_PATH.read_text(encoding="utf-8")
+        fm_match = re.match(r"^---\n(.*?)\n---\n", text, flags=re.DOTALL)
+        self.assertIsNotNone(fm_match, "web-skill/SKILL.md must start with YAML frontmatter")
+        frontmatter = fm_match.group(1)
+        self.assertRegex(frontmatter, r"(?m)^name:\s*easy-paper\s*$")
+        desc_match = re.search(r"(?m)^description:\s*(.+)$", frontmatter)
+        self.assertIsNotNone(desc_match, "Frontmatter must include a non-empty description")
+        self.assertGreater(len(desc_match.group(1).strip()), 20)
+
+        # Must contain zero CLI/script execution directives or broken local-file references
+        forbidden_patterns = (
+            r"easy-paper\s+prepare",
+            r"\bpython3?\b",
+            r"\bpip\s+install\b",
+            r"```(?:bash|sh|shell)\b",
+            r"\.\./prompts/",
+            r"prompts/layer2_web_prompt\.md",
+            r"easy_paper/",
+            r"pdf2md\.py",
+            r"save_guide\.py",
+        )
+        for pat in forbidden_patterns:
+            self.assertIsNone(
+                re.search(pat, text, flags=re.IGNORECASE),
+                f"web-skill/SKILL.md must not contain forbidden pattern: {pat}",
+            )
+
+        # Must cover both handoff/ bundle and direct PDF upload, plus embedded socratic-tutor workflow
+        for required_token in (
+            SCHEMA_VERSION,
+            "handoff/",
+            "body.md",
+            "meta.json",
+            "figures.json",
+            "page-*.png",
+            "PDF",
+            "socratic-tutor",
+            "deep_dive_questions",
+            "grading_rubric",
+        ):
+            self.assertIn(required_token, text, f"web-skill/SKILL.md missing {required_token!r}")
+
+    def test_web_skill_and_layer2_prompt_stay_schema_consistent(self):
+        required_top_keys = (
+            "schema",
+            "paper",
+            "extraction_warnings",
+            "page1_card",
+            "deep_dive",
+            "figures",
+            "writing_exercises",
+            "socratic_hooks",
+        )
+        for path in (self.WEB_SKILL_PATH, self.WEB_PROMPT_PATH):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(SCHEMA_VERSION, text, f"{path.name} missing {SCHEMA_VERSION}")
+            self.assertIn("socratic-tutor", text, f"{path.name} missing socratic-tutor section")
+            for key in required_top_keys:
+                self.assertIn(f'"{key}"', text, f"{path.name} missing top-level key {key!r}")
+            for ptype in PAPER_TYPES:
+                self.assertIn(ptype, text, f"{path.name} missing paper_type {ptype!r}")
+            for tag in EPISTEMIC_TAGS:
+                self.assertIn(tag, text, f"{path.name} missing epistemic tag {tag!r}")
+            for move in WRITING_MOVE_TYPES:
+                self.assertIn(move, text, f"{path.name} missing writing move {move!r}")
+            for label in REVIEW_ATTRIBUTIONS.values():
+                self.assertIn(label, text, f"{path.name} missing review attribution {label!r}")
+
+            # Embedded JSON template must itself parse and pass strict validate_ir()
+            parsed = extract_ir_json(text)
+            validated = validate_ir(parsed)
+            self.assertEqual(validated["schema"], SCHEMA_VERSION)
 
 
 if __name__ == "__main__":
