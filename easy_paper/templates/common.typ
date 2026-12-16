@@ -110,6 +110,9 @@
   "\([^()]{1,22}\)|（[^（）]{1,22}）|[A-Za-zηαβγρμσχ²³]+(?:\s*[=<>≤≥±×]\s*[\d.,%⁻³+–\-]+(?:\s*[A-Za-zμΩ%]+)?)|[<>≤≥±]\s*[\d.,%⁻³]+(?:\s*/\s*[\d.,%⁻³]+)?(?:\s*[A-Za-zμΩ%]+)?|[\d.,]+(?:[–\-][\d.,]+)?\s*[×/]\s*[\d.,]+|[\d.,]+(?:[–\-][\d.,]+)?\s*(?:ms|Hz|kHz|μV|mV|kΩ|mg|次|导|篇|类|人|岁|年|大|组)|(?:GEV|HC|AVH|NH|AD|MCI|LBD|SCD|MS|RQ)\s*[\d.,]+%?|(?:测试集|学习集)\s*[\d.,]+%?|vs\.?\s+[A-Za-z]+\s*[\d.,]+"
 )
 
+// Wrap each matched metric token in a Typst `box(...)` so statistical
+// expressions stay unbroken on a single line while preserving plain ASCII
+// spaces in the extracted PDF text layer.
 #let fmt_metric(raw_str) = {
   let s = str(raw_str)
   let ms = s.matches(_metric_token_re)

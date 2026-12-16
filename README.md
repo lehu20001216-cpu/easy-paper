@@ -22,6 +22,24 @@ A **Dual-Execution Shared JSON IR (`guide-ir/v6`)** academic paper reading-guide
   - Tightened lossless high-DPI figure cropping (`padding=0.006` default, configurable via `--padding`) with `inspected: true` gating and graceful fallback pointers.
   - Non-overwriting binary versioning via `save_guide.py` (`-r2.pdf`, `-r3.pdf`, ...).
 
+## Theme Showcase
+
+Every `guide-ir/v6` JSON file compiles cleanly with all three editorial PDF themes — switch layouts at compile time with `--theme monograph` (default), `--theme swiss`, or `--theme folio`.
+
+### Empirical Paper (Page 1 Comparison)
+
+| `--theme monograph` (Default) | `--theme swiss` | `--theme folio` |
+| :---: | :---: | :---: |
+| ![Empirical paper reading guide rendered with --theme monograph](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/emp-monograph-p1.png?raw=true) | ![Empirical paper reading guide rendered with --theme swiss](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/emp-swiss-p1.png?raw=true) | ![Empirical paper reading guide rendered with --theme folio](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/emp-folio-p1.png?raw=true) |
+| Warm `#FAF8F5` archival paper, 70%/28% Tufte sidenote grid, 2×2 key-metrics block | Crisp `#FFFFFF` Swiss grid, indigo top bar, 62%/38% executive brief, 18% left index rail | Ivory `#FCFCFA` briefing folio, forest-teal accents, 65%/35% verdict + key-metrics ledger |
+
+### Review Paper & Deep-Dive Figure Walkthrough
+
+| Review Paper · `--theme monograph` | Review Paper · `--theme swiss` | Deep Dive & Figure Walkthrough · `--theme folio` |
+| :---: | :---: | :---: |
+| ![Review paper reading guide rendered with --theme monograph](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/rev-monograph-p1.png?raw=true) | ![Review paper reading guide rendered with --theme swiss](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/rev-swiss-p1.png?raw=true) | ![Deep-dive and figure walkthrough page rendered with --theme folio](https://github.com/lehu20001216-cpu/easy-paper/blob/stitch/pr-assets/pr-assets/1523affa-41be-4c4e-a996-3d2e34e1bc1c/emp-folio-p3.png?raw=true) |
+| Review axes & `(a)/(b)/(c)` attribution cues in archival Tufte layout | Review synthesis with left section rail & structured metadata strip | Side-by-side figure crop + guided walkthrough with automatic stacked fallback |
+
 ## Installation
 
 Locked runtime dependencies (4 packages, no WeasyPrint / GTK / MinerU / Tesseract):
