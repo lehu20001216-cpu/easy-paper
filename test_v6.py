@@ -19,7 +19,13 @@ import pdf2md
 from easy_paper.batch import batch_prepare
 from easy_paper.cli import build_parser
 from easy_paper.cli import main as cli_main
-from easy_paper.compiler import compile_from_text, compile_ir_to_pdf
+from easy_paper.compiler import (
+    DEFAULT_THEME,
+    THEMES,
+    compile_from_text,
+    compile_ir_to_pdf,
+    resolve_theme,
+)
 from easy_paper.cropper import (
     DEFAULT_PADDING,
     clamp_and_pad_bbox,
@@ -1238,6 +1244,186 @@ class TestBatchCLI(unittest.TestCase):
             self.assertEqual(clean_summary["total"], 1)
             self.assertEqual(clean_summary["succeeded"], 1)
             self.assertEqual(clean_summary["failed"], 0)
+            self.assertEqual(clean_summary["theme"], DEFAULT_THEME)
+
+
+class TestEditorialThemes(unittest.TestCase):
+    def test_resolve_theme_normalization_and_validation(self):
+        self.assertEqual(DEFAULT_THEME, "monograph")
+        self.assertEqual(THEMES, ("monograph", "swiss", "folio"))
+        self.assertEqual(resolve_theme(None), "monograph")
+        self.assertEqual(resolve_theme("monograph"), "monograph")
+        self.assertEqual(resolve_theme("SWISS"), "swiss")
+        self.assertEqual(resolve_theme("  Folio "), "folio")
+        with self.assertRaises(ValueError) as ctx:
+            resolve_theme("brutalist")
+        msg = str(ctx.exception)
+        self.assertIn("brutalist", msg)
+        for name in THEMES:
+            self.assertIn(name, msg)
+
+    def test_all_three_themes_compile_empirical_and_review_with_edge_cases(self):
+        pymupdf = load_pymupdf()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            emp_pdf = _make_sample_academic_pdf(root / "empirical.pdf", review=False)
+            rev_pdf = _make_sample_academic_pdf(root / "review.pdf", review=True)
+
+            # Enrich empirical fixture with long key_numbers & statistical operators
+            emp_ir = _sample_empirical_ir(n_pages=3)
+            emp_ir["executive_brief"]["key_numbers"] = [
+                "最终分析 N = 46 (HC 20 / AVH 16 / NH 10)",
+                "74 导 EEG，250 Hz，0.3–40 Hz，5000 次置换",
+                "7 类微状态：学习集 GEV 82%，测试集 65%",
+                "幻听评分 AVH 5.38 vs NH 1.00 (p < .001)",
+            ]
+            # Add a very wide figure alongside standard Fig. 1 to test folio stacked fallback
+            emp_ir["figures"].append(
+                {
+                    "id": "Fig. 2",
+                    "title": "宽幅时间序列条带（测试宽图自动回落堆叠布局）",
+                    "page": 2,
+                    "inspected": True,
+                    "bbox": [0.08, 0.14, 0.92, 0.22],
+                    "what_to_look_at": "核对宽幅条带在 folio 主题下自动回落为上下堆叠布局且保持清晰。",
+                }
+            )
+
+            # Enrich review fixture with warnings, long key_numbers, and multiple axes
+            rev_ir = _sample_review_ir(n_pages=3)
+            rev_ir["extraction_warnings"] = [
+                "原 PDF 第 2 页公式存在符号断裂，已结合页面 PNG 核对。"
+            ]
+            rev_ir["executive_brief"]["key_numbers"] = [
+                "纳入 28 篇英文实证研究 (2015–2023)",
+                "单次微状态准稳态窗口约 60–100 ms",
+                "经典 A–D 模板解释总地形图方差 > 70%",
+                "常见显著性/校正阈值 p < .05 / 10⁻³",
+            ]
+
+            for theme in THEMES:
+                out_emp, warn_emp = compile_ir_to_pdf(
+                    emp_ir,
+                    output_pdf=root / f"emp-{theme}.pdf",
+                    pdf_path=emp_pdf,
+                    theme=theme,
+                )
+                self.assertEqual(warn_emp, [], f"{theme} empirical warnings: {warn_emp}")
+                self.assertTrue(out_emp.is_file())
+                with pymupdf.open(str(out_emp)) as doc:
+                    self.assertGreaterEqual(len(doc), 2)
+                    full_text = "\n".join(page.get_text() for page in doc)
+                    self.assertIn("核心判断", full_text)
+                    self.assertIn("p < .001", full_text)
+                    self.assertIn("65%", full_text)
+                    self.assertIn("RQ1", full_text)
+                    self.assertIn("Fig. 1", full_text)
+                    self.assertIn("Fig. 2", full_text)
+
+                out_rev, warn_rev = compile_ir_to_pdf(
+                    rev_ir,
+                    output_pdf=root / f"rev-{theme}.pdf",
+                    pdf_path=rev_pdf,
+                    theme=theme,
+                )
+                self.assertEqual(warn_rev, [], f"{theme} review warnings: {warn_rev}")
+                self.assertTrue(out_rev.is_file())
+                with pymupdf.open(str(out_rev)) as doc:
+                    self.assertGreaterEqual(len(doc), 2)
+                    full_text = "\n".join(page.get_text() for page in doc)
+                    self.assertIn("综述主线与学派分歧", full_text)
+                    self.assertIn("> 70%", full_text)
+                    self.assertIn("提取与核验预警", full_text)
+                    # Tag deduplication preserved across all 3 themes
+                    self.assertEqual(full_text.count("[综述作者观点·未核原文]"), 1)
+                    self.assertEqual(full_text.count("[领域共识]"), 1)
+
+    def test_cli_theme_parsing_defaults_and_invalid_theme_errors(self):
+        parser = build_parser()
+        for subcmd_argv in (
+            ["compile", "dummy.json"],
+            ["batch", "./papers"],
+            ["prepare", "paper.pdf"],
+        ):
+            parsed = parser.parse_args(subcmd_argv)
+            self.assertEqual(parsed.theme, DEFAULT_THEME)
+
+        for theme in THEMES:
+            parsed_comp = parser.parse_args(["compile", "dummy.json", "--theme", theme])
+            self.assertEqual(parsed_comp.theme, theme)
+            parsed_batch = parser.parse_args(["batch", "./papers", "--theme", theme])
+            self.assertEqual(parsed_batch.theme, theme)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ir_file = root / "legacy-v6.json"
+            # Legacy guide-ir/v6 JSON with NO theme field at all
+            legacy_ir = _sample_review_ir(n_pages=3)
+            self.assertNotIn("theme", legacy_ir)
+            ir_file.write_text(json.dumps(legacy_ir, ensure_ascii=False), encoding="utf-8")
+
+            # Backwards-compatible default compile + explicit --theme override
+            out_default = root / "out-default.pdf"
+            out_swiss = root / "out-swiss.pdf"
+            out_folio = root / "out-folio.pdf"
+
+            for argv, expected_pdf in (
+                (["compile", str(ir_file), "--out", str(out_default)], out_default),
+                (["compile", str(ir_file), "--theme", "swiss", "--out", str(out_swiss)], out_swiss),
+                (["compile", str(ir_file), "--theme", "folio", "--out", str(out_folio)], out_folio),
+            ):
+                stdout_buf = io.StringIO()
+                stderr_buf = io.StringIO()
+                with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                    rc = cli_main(argv)
+                self.assertEqual(rc, 0, f"{argv} failed: {stderr_buf.getvalue()}")
+                self.assertTrue(expected_pdf.is_file())
+
+            # Invalid --theme returns exit code 2 with helpful ERROR message and no traceback
+            for bad_argv in (
+                ["compile", str(ir_file), "--theme", "unknown-theme"],
+                ["batch", str(root), "--theme", "unknown-theme"],
+                ["prepare", str(root / "missing.pdf"), "--theme", "unknown-theme"],
+            ):
+                stderr_buf = io.StringIO()
+                with redirect_stderr(stderr_buf):
+                    rc = cli_main(bad_argv)
+                self.assertEqual(rc, 2)
+                err = stderr_buf.getvalue()
+                self.assertIn("ERROR:", err)
+                self.assertIn("unknown-theme", err)
+                self.assertIn("monograph", err)
+                self.assertNotIn("Traceback", err)
+
+            # Batch CLI propagates --theme into summary.json and README_HANDOFF.txt
+            pdf_dir = root / "batch-pdfs"
+            pdf_dir.mkdir()
+            _make_sample_academic_pdf(pdf_dir / "sample.pdf", review=False)
+            summary_path = root / "batch-summary.json"
+            out_extracted = root / "extracted"
+            stdout_buf = io.StringIO()
+            with redirect_stdout(stdout_buf):
+                rc = cli_main(
+                    [
+                        "batch",
+                        str(pdf_dir),
+                        "--out",
+                        str(out_extracted),
+                        "--dpi",
+                        "100",
+                        "--theme",
+                        "folio",
+                        "--json-summary",
+                        str(summary_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(summary["theme"], "folio")
+            handoff_readme = (
+                Path(summary["results"][0]["extracted_dir"]) / "handoff" / "README_HANDOFF.txt"
+            ).read_text(encoding="utf-8")
+            self.assertIn("--theme folio", handoff_readme)
 
 
 if __name__ == "__main__":

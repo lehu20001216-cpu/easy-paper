@@ -8,16 +8,34 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from easy_paper.cropper import DEFAULT_PADDING, crop_figure, get_pdf_page_count
 from easy_paper.ir_extract import extract_ir_json
 from easy_paper.ir_schema import validate_ir
 from save_guide import save_guide
 
-TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "guide.typ"
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+TEMPLATE_PATH = TEMPLATES_DIR / "guide.typ"
+
+THEMES: tuple[str, ...] = ("monograph", "swiss", "folio")
+DEFAULT_THEME = "monograph"
 
 
 class CompilationError(RuntimeError):
     """Raised when Typst PDF compilation fails."""
+
+
+def resolve_theme(theme: str | None) -> str:
+    """Validate and normalize an editorial PDF theme name."""
+    if theme is None:
+        return DEFAULT_THEME
+    if not isinstance(theme, str):
+        raise ValueError(f"Unknown theme {theme!r}. Available themes: {', '.join(THEMES)}.")
+    normalized = theme.strip().lower()
+    if normalized not in THEMES:
+        raise ValueError(f"Unknown theme {theme!r}. Available themes: {', '.join(THEMES)}.")
+    return normalized
 
 
 # Editorial serif chain for body reading prose (CJK serif + Latin serif + symbol fallback)
@@ -94,12 +112,14 @@ def compile_ir_to_pdf(
     crop_dpi: int = 300,
     padding: float = DEFAULT_PADDING,
     keep_build_dir: str | Path | None = None,
+    theme: str = DEFAULT_THEME,
 ) -> tuple[Path, list[str]]:
     """Validate guide-ir/v6, crop verified figures, compile Typst to PDF, and version-save.
 
     Returns:
         (saved_pdf_path, warning_messages)
     """
+    resolved_theme = resolve_theme(theme)
     n_pages = get_pdf_page_count(pdf_path) if pdf_path is not None else None
     validated = validate_ir(ir_data, n_pages=n_pages)
 
@@ -121,14 +141,17 @@ def compile_ir_to_pdf(
             inspected = fig.get("inspected", False)
             if not inspected:
                 fig["_crop_path"] = None
+                fig["_crop_aspect"] = None
                 fig["_fallback_reason"] = "模型尚未视觉核验该图表（inspected: false）"
                 continue
             if not bbox:
                 fig["_crop_path"] = None
+                fig["_crop_aspect"] = None
                 fig["_fallback_reason"] = "未提供归一化裁剪坐标 bbox"
                 continue
             if pdf_path is None:
                 fig["_crop_path"] = None
+                fig["_crop_aspect"] = None
                 fig["_fallback_reason"] = "未提供原论文 PDF 路径，跳过自动裁图"
                 continue
 
@@ -143,25 +166,31 @@ def compile_ir_to_pdf(
                     padding=padding,
                     dpi=crop_dpi,
                 )
+                with Image.open(crop_dest) as im:
+                    aspect = round(im.width / im.height, 3) if im.height > 0 else None
                 fig["_crop_path"] = f"crops/{crop_filename}"
+                fig["_crop_aspect"] = aspect
                 fig["_fallback_reason"] = None
             except Exception as exc:
                 fig["_crop_path"] = None
+                fig["_crop_aspect"] = None
                 fig["_fallback_reason"] = f"裁图失败（{exc}）"
                 warnings_out.append(f"Figure {fig.get('id')} crop failed: {exc}")
 
-        # 2. Inject resolved serif / sans / mono font chains for zero-tofu rendering
+        # 2. Inject resolved theme & serif / sans / mono font chains for zero-tofu rendering
         serif_chain = resolve_font_chain(PREFERRED_SERIF_FONTS)
         sans_chain = resolve_font_chain(PREFERRED_SANS_FONTS)
         mono_chain = resolve_font_chain(PREFERRED_MONO_FONTS)
         validated["_render"] = {
+            "theme": resolved_theme,
             "serif_fonts": serif_chain,
             "sans_fonts": sans_chain,
             "mono_fonts": mono_chain,
         }
 
-        # 3. Copy template and write render-data.json
-        shutil.copyfile(TEMPLATE_PATH, build_dir / "guide.typ")
+        # 3. Copy modular Typst templates and write render-data.json
+        for tpl_file in sorted(TEMPLATES_DIR.glob("*.typ")):
+            shutil.copyfile(tpl_file, build_dir / tpl_file.name)
         (build_dir / "render-data.json").write_text(
             json.dumps(validated, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -197,6 +226,7 @@ def compile_from_text(
     crop_dpi: int = 300,
     padding: float = DEFAULT_PADDING,
     keep_build_dir: str | Path | None = None,
+    theme: str = DEFAULT_THEME,
 ) -> tuple[Path, list[str]]:
     """Fault-tolerantly extract JSON IR from raw text (e.g. pasted web model output) and compile."""
     ir_data = extract_ir_json(raw_text)
@@ -207,4 +237,5 @@ def compile_from_text(
         crop_dpi=crop_dpi,
         padding=padding,
         keep_build_dir=keep_build_dir,
+        theme=theme,
     )

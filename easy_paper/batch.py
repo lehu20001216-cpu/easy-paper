@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from easy_paper.compiler import DEFAULT_THEME, resolve_theme
 from easy_paper.prepare import prepare_paper
 
 
@@ -28,8 +29,10 @@ def batch_prepare(
     recursive: bool = False,
     all_pages: bool = False,
     json_summary: str | Path | None = None,
+    theme: str = DEFAULT_THEME,
 ) -> dict[str, Any]:
     """Run ``prepare_paper()`` in-process over every PDF in *directory* with error isolation."""
+    resolved_theme = resolve_theme(theme)
     pdfs = discover_pdfs(directory, recursive=recursive)
     results: list[dict[str, Any]] = []
 
@@ -53,6 +56,7 @@ def batch_prepare(
                 dpi=dpi,
                 force=force,
                 all_pages=all_pages,
+                theme=resolved_theme,
             )
             entry["extracted_dir"] = str(extracted_dir)
             meta_file = extracted_dir / "meta.json"
@@ -77,6 +81,7 @@ def batch_prepare(
         "directory": str(Path(directory).resolve()),
         "out_root": str(Path(out_root).resolve()),
         "recursive": recursive,
+        "theme": resolved_theme,
         "total": len(results),
         "succeeded": succeeded,
         "failed": failed,
