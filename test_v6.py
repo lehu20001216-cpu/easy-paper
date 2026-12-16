@@ -1,4 +1,4 @@
-"""Comprehensive unit and end-to-end tests for easy-paper v5."""
+"""Comprehensive unit and end-to-end tests for easy-paper v6."""
 from __future__ import annotations
 
 import copy
@@ -12,9 +12,15 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from easy_paper.cli import main as cli_main
+from easy_paper.cli import build_parser, main as cli_main
 from easy_paper.compiler import compile_from_text, compile_ir_to_pdf
-from easy_paper.cropper import clamp_and_pad_bbox, crop_figure, load_pymupdf, render_key_pages
+from easy_paper.cropper import (
+    DEFAULT_PADDING,
+    clamp_and_pad_bbox,
+    crop_figure,
+    load_pymupdf,
+    render_key_pages,
+)
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
 from easy_paper.ir_schema import (
     EPISTEMIC_TAGS,
@@ -56,13 +62,10 @@ def _make_sample_academic_pdf(dest: Path, *, review: bool = False) -> Path:
     # Page 2: Vector chart (Fig. 1) + caption
     p2 = doc.new_page(width=595, height=842)
     p2.insert_text((50, 60), "2. Results" if not review else "2. Taxonomy of Theoretical Schools", fontsize=12)
-    # Draw a crisp vector chart box inside normalized bbox ~ [0.10, 0.12, 0.90, 0.45]
     chart_rect = pymupdf.Rect(60, 110, 535, 360)
     p2.draw_rect(chart_rect, color=(0.1, 0.2, 0.4), fill=(0.95, 0.97, 1.0), width=1.5)
-    # Axes
     p2.draw_line((110, 320), (500, 320), color=(0, 0, 0), width=1.2)
     p2.draw_line((110, 140), (110, 320), color=(0, 0, 0), width=1.2)
-    # Bars / boxes
     bar_colors = [(0.15, 0.45, 0.75), (0.85, 0.45, 0.15), (0.15, 0.65, 0.55)]
     bar_heights = [110, 155, 85]
     bar_labels = ["Young", "Middle", "Older"] if not review else ["School A", "School B", "School C"]
@@ -71,7 +74,13 @@ def _make_sample_academic_pdf(dest: Path, *, review: bool = False) -> Path:
         r = pymupdf.Rect(x0, 320 - h, x0 + 60, 320)
         p2.draw_rect(r, color=col, fill=col)
         p2.insert_text((x0 + 6, 338), lbl, fontsize=10)
-    p2.insert_text((130, 130), "Fig. 1. Mean P300 Amplitude (uV) Across Groups" if not review else "Fig. 1. Three Competing Microstate Frameworks", fontsize=11)
+    p2.insert_text(
+        (130, 130),
+        "Fig. 1. Mean P300 Amplitude (uV) Across Groups"
+        if not review
+        else "Fig. 1. Three Competing Microstate Frameworks",
+        fontsize=11,
+    )
     p2.insert_text(
         (50, 390),
         "Fig. 1. Grand-average N2/P300 amplitude modulation across age groups (p < 0.001)."
@@ -112,62 +121,103 @@ def _sample_empirical_ir(n_pages: int = 3) -> dict:
         "extraction_warnings": [
             "Table 2 原始提取存在上标脱落（10⁻³ 曾显示为 10 3），已依据原 PDF 核对修正。"
         ],
-        "page1_card": {
-            "one_line_takeaway": "在视觉 Go/NoGo 任务中，老年组 NoGo-P300 潜伏期显著延长且额叶波幅偏移，但横断面设计仅支持年龄相关性而非因果退化机制。",
+        "executive_brief": {
+            "one_line_takeaway": "在视觉 Go/NoGo 任务中，老年组 NoGo-P300 潜伏期显著延长且额叶波幅前移，而早期冲突监测 N2 未见组间交互；横断面设计仅支持年龄相关性而非因果代偿机制。",
+            "triage_verdict": "若你关注 ERP 成分分离（N2 vs. P300）或老龄化前移假说，建议精读第 2 页并核对 Fig. 1；若需因果干预证据，本篇不适用。",
             "epistemic_tags": ["[相关性]", "[原研究结果]"],
-            "background": "既有研究常把抑制控制（inhibitory control）衰退归因于前额叶整体萎缩，但很少在同一 Go/NoGo 范式下分离早期的冲突监测（N2）与晚期的反应抑制（P300）。",
-            "research_question": "横跨青年、中年与老年群体时，N2 与 P300 两个 ERP 成分的波幅和潜伏期是否呈现不同的年龄轨迹？",
-            "methods_or_organization": "横断面采集 N = 120 名健康被试（每组 40 人）在 64 导联 EEG 下的视觉 Go/NoGo 任务，伪迹剔除阈值 ±100 μV，采用混合效应模型检验组别×条件交互。",
-            "core_results": "老年组 NoGo-P300 波幅在前额叶增强而顶叶减弱（η² = 0.24, p < 10⁻³），潜伏期每十年延长 12.4 ± 3.1 ms；但 N2 条件效应无显著组间差异（p ≥ .05）。",
-            "conclusion_and_boundaries": "结果支持“前移代偿”模式与年龄相关，但因缺乏纵向追踪且未控制教育年限与反应时基线，不能直接推断神经代偿因果机制。",
             "key_numbers": [
                 "N = 120 (3 × 40)",
                 "η² = 0.24, p < 10⁻³",
                 "阈值 ±100 μV",
                 "α ≤ 0.01, r ≥ 0.45",
             ],
-            "triage_verdict": "若你关注 ERP 成分分离（N2 vs. P300）或老龄化代偿假说，建议精读第 2–3 页并核对 Fig. 1；若需因果证据，本篇不适用。",
         },
-        "deep_dive": [
+        "background_threads": [
             {
-                "heading": "一、研究设计与预处理参数（Methods & Preprocessing）",
+                "label": "既有老龄化文献将冲突监测（N2）与反应抑制（P300）混为一谈",
+                "summary": "多数早期 Go/NoGo 研究仅报告单一波幅指标或单一电极簇，难以区分老年期抑制控制变化究竟源于早期冲突监测受损，还是晚期反应执行重组。",
+                "epistemic_tag": "[原研究结果]",
+                "pages": [1],
+            },
+            {
+                "label": "前额叶波幅增强常被预设为“功能代偿”，但缺乏行为收益验证",
+                "summary": "前移现象（PASA / anteriorization）在文献中常被解读为代偿机制，却鲜少在同一批被试中检验额叶 P300 增强是否伴随更高的任务正确率。",
+                "epistemic_tag": "[方法局限]",
                 "pages": [1, 2],
-                "summary": "作者用视觉 Go/NoGo 范式区分冲突监测与反应抑制，并在关键参数中明确了 100 μV 伪迹阈值与混合效应模型。",
-                "blocks": [
+            },
+        ],
+        "research_questions": [
+            {
+                "id": "RQ1",
+                "question": "横跨青年、中年与老年群体时，NoGo-N2 与 NoGo-P300 是否呈现分离的年龄轨迹？",
+                "claims": [
                     {
-                        "title": "被试分组与 EEG 采集",
-                        "epistemic_tag": "[原研究结果]",
-                        "page": 1,
-                        "content": "共招募 120 名健康成人（青年 20–30 岁、中年 40–55 岁、老年 65–78 岁，2 × 3 因子设计），采用 64 导联 EEG（采样率 500 Hz，滤波 0.1–30 Hz，伪迹剔除阈值 ±100 μV）。特殊符号测试：#hash $dollar$ @at *star* _under_ <lt> \\backslash。",
+                        "claim": "老年组 NoGo-P300 在前额叶增强而顶叶减弱，潜伏期随年龄递增。",
+                        "evidence": "N = 120（每组 40 人）；额叶 P300 波幅组别 × 条件交互 η² = 0.24, p < 10⁻³；潜伏期每十年延长 12.4 ± 3.1 ms。",
+                        "boundary": "横断面分组设计且未控制教育年限与反应时基线，无法排除队列效应（cohort effect）。",
+                        "epistemic_tag": "[相关性]",
+                        "review_attribution": None,
+                        "pages": [2],
                     },
                     {
-                        "title": "核心统计对比表",
-                        "epistemic_tag": "[相关性]",
-                        "page": 2,
-                        "content": "表内汇总了三组在 NoGo-P300 与 N2 成分上的决定性对比。注意横断面组间差异只能表述为年龄相关模式，不可因果化。",
-                        "table": {
-                            "headers": ["成分 Component", "核心指标", "统计量", "边界备注"],
-                            "rows": [
-                                ["NoGo-P300", "前额叶波幅", "η² = 0.24, p < 10⁻³", "横断面相关，未控教育年限"],
-                                ["NoGo-N2", "组别×条件交互", "F(2,117) = 1.42, p = .25", "未检出偏离可加性，不等于排除差异"],
-                            ],
-                        },
+                        "claim": "早期冲突监测成分 NoGo-N2 的条件效应在三组间未检出显著差异。",
+                        "evidence": "组别 × 条件交互 F(2, 117) = 1.42, p = .25（p ≥ .05），未达到 α ≤ 0.01 显著性阈值。",
+                        "boundary": "未做等效性检验（TOST），统计不显著不能等价于证明年龄对 N2 毫无影响。",
+                        "epistemic_tag": "[原研究结果]",
+                        "review_attribution": None,
+                        "pages": [2],
                     },
                 ],
             },
             {
-                "heading": "二、边界条件与未解问题（Boundaries & Limitations）",
+                "id": "RQ2",
+                "question": "老年组前额叶 P300 增强是否对应更高的抑制控制行为表现？",
+                "claims": [
+                    {
+                        "claim": "额叶 P300 增强并未伴随更高的 Go/NoGo 正确率，难以直接确立功能代偿。",
+                        "evidence": "老年组内额叶 P300 波幅与 NoGo 正确率相关 r = 0.08, p > .05（低于预期的 r ≥ 0.45 强关联）。",
+                        "boundary": "天花板效应可能压缩了正确率方差，仍需结合反应时变异性或高负荷任务检验。",
+                        "epistemic_tag": "[作者推断]",
+                        "review_attribution": None,
+                        "pages": [2],
+                    }
+                ],
+            },
+        ],
+        "review_axes": [],
+        "methodology_or_framework": {
+            "title": "三、实验设计与统计参数（Visual Go/NoGo + 64-ch EEG）",
+            "summary": "横断面招募 120 名健康成人完成视觉 Go/NoGo 任务，同步采集 64 导联 EEG，采用线性混合效应模型检验组别 × 条件交互。",
+            "steps": [
+                "被试分组：青年（20–30 岁）、中年（40–55 岁）、老年（65–78 岁）各 40 人（2 × 3 因子设计）。",
+                "脑电预处理：采样率 500 Hz，0.1–30 Hz 带通滤波，伪迹剔除阈值 ±100 μV。特殊符号测试：#hash $dollar$ @at *star* _under_ <lt> \\backslash。",
+            ],
+            "pages": [1, 2],
+            "table": {
+                "headers": ["成分 Component", "核心指标", "统计量", "边界备注"],
+                "rows": [
+                    ["NoGo-P300", "前额叶波幅", "η² = 0.24, p < 10⁻³", "横断面相关，未控教育年限"],
+                    ["NoGo-N2", "组别×条件交互", "F(2,117) = 1.42, p = .25", "未检出差异 ≠ 排除差异"],
+                ],
+            },
+        },
+        "deep_dive": [
+            {
+                "heading": "神经前移与行为正确率解耦：代偿假说仍需纵向与干预证据",
                 "pages": [2],
                 "summary": "作者将前额叶 P300 增强解释为“神经代偿”，但该推断缺少行为表现正向关联的直接支持。",
                 "blocks": [
                     {
-                        "title": "代偿假说的推断跳跃",
+                        "title": "代偿假说 vs. 神经去分化（Dedifferentiation）",
                         "epistemic_tag": "[作者推断]",
                         "page": 2,
                         "content": "老年组前额叶 P300 增强并未伴随更高的 Go/NoGo 正确率（r = 0.08, p > .05），因此“代偿”属于作者基于既有文献的理论推断，而非本实验直接证实的因果机制。",
+                        "bullets": [
+                            "若前额叶激活仅反映选择性招募能力下降（去分化），同样会产生相似的额叶波幅升高。"
+                        ],
                     }
                 ],
-            },
+            }
         ],
         "figures": [
             {
@@ -225,47 +275,64 @@ def _sample_review_ir(n_pages: int = 3) -> dict:
             "paper_type": "review",
         },
         "extraction_warnings": [],
-        "page1_card": {
-            "one_line_takeaway": "本综述按“时间参数—空间拓扑—临床特异性”三轴梳理 15 年脑电微状态研究，指出跨诊断重叠高、尚缺乏单一疾病的特异性生物标志物。",
+        "executive_brief": {
+            "one_line_takeaway": "本综述按“时间参数—空间拓扑—临床特异性”三轴梳理 15 年脑电微状态研究，指出跨诊断重叠度高，单一微状态指标尚不足以作为疾病特异性生物标志物。",
+            "triage_verdict": "适合快速建立脑电微状态领域的三大学派地图；若需引用具体效应量或样本细节，必须回溯对应原始实证论文。",
             "epistemic_tags": ["[综述作者观点·未核原文]", "[领域共识]"],
-            "background": "脑电微状态（EEG microstates）被广泛用于精神与神经发育障碍研究，但各实验室聚类数与滤波参数不一，导致文献结论彼此冲突。",
-            "research_question": "过去 15 年的微状态异常报道中，哪些属于跨研究可重复模式，哪些只是方法学异质性或单研究偶然发现？",
-            "methods_or_organization": "本篇为叙事性综述（无实证 Methods 或元分析池化），作者按三大学派框架组织文献：经典四类微状态学派、高维聚类学派与动态转移概率学派。",
-            "core_results": "跨研究最稳定的发现是微状态 C 持续时间与覆盖率升高，但该模式同时出现在多种临床群体中，对单一诊断缺乏区分度。",
-            "conclusion_and_boundaries": "综述作者主张统一预处理管线并转向跨诊断维度模型；该主张属于综述作者立场，具体原始研究细节尚未逐篇核验原文。",
-            "key_numbers": ["时间跨度 15 年", "3 大理论学派", "核心指标：微状态 C 覆盖率"],
-            "triage_verdict": "适合快速建立脑电微状态领域的学派地图；若需引用具体效应量，必须回溯对应原始实证论文。",
+            "key_numbers": [
+                "时间跨度 15 年",
+                "3 大方法学派",
+                "微状态 C 跨诊断重叠",
+            ],
         },
-        "deep_dive": [
+        "background_threads": [
             {
-                "heading": "一、综述组织框架：三大学派的分歧（Taxonomy of Schools）",
-                "pages": [1, 2],
-                "summary": "本文未进行新的数据采集或定量元分析，而是围绕三大方法学派的假设冲突展开对比。",
-                "blocks": [
-                    {
-                        "title": "经典四类模板 vs. 数据驱动聚类",
-                        "epistemic_tag": "[综述作者观点·未核原文]",
-                        "review_attribution": "b",
-                        "page": 2,
-                        "content": "综述作者认为固定四类微状态（A/B/C/D）虽便于跨研究比较，但可能掩盖临床亚组的细微拓扑差异。注意此评价属于综述作者立场，并非所有原研究作者的共识。",
-                    },
-                    {
-                        "title": "跨诊断非特异性",
-                        "epistemic_tag": "[领域共识]",
-                        "review_attribution": "c",
-                        "page": 2,
-                        "content": "多项独立研究均报告微状态 C 异常同时见于多种精神与神经发育障碍，学界普遍认可单一微状态指标尚不足以作为临床诊断工具。",
-                    },
-                    {
-                        "title": "代表性原研究发现",
-                        "epistemic_tag": "[原研究结果]",
-                        "review_attribution": "a",
-                        "page": 2,
-                        "content": "据综述转述，多篇原研究在静息态闭眼范式下观察到微状态 D 持续时间缩短（p < .05），但具体样本量与伪迹阈值需核对原论文。",
-                    },
-                ],
+                "label": "预处理与聚类数不统一导致微状态临床文献结论彼此冲突",
+                "summary": "各实验室在滤波带宽、参考电极与聚类数（固定 4 类 vs. 数据驱动 k 类）上的差异，使得跨研究的微状态拓扑对应关系难以直接比较。",
+                "epistemic_tag": "[方法局限]",
+                "pages": [1],
             }
         ],
+        "research_questions": [],
+        "review_axes": [
+            {
+                "axis": "固定四类模板便于横向比较，但可能掩盖临床亚组拓扑异质性",
+                "summary": "综述作者认为经典 A/B/C/D 四类模板虽是领域通用语言，但在神经发育障碍亚群中会折叠掉高维空间差异。",
+                "review_attribution": "b",
+                "epistemic_tag": "[综述作者观点·未核原文]",
+                "pages": [2],
+                "key_points": [
+                    "属于综述作者对方法路线的评述立场，原研究作者未必认同统一放弃四类模板。"
+                ],
+            },
+            {
+                "axis": "微状态 C 异常呈现跨诊断非特异性，尚不足以单独用于临床鉴别",
+                "summary": "多项独立研究均报告微状态 C 持续时间与覆盖率升高同时见于多种精神与神经发育障碍，学界普遍认可单一微状态指标缺乏诊断特异性。",
+                "review_attribution": "c",
+                "epistemic_tag": "[领域共识]",
+                "pages": [2],
+                "key_points": [],
+            },
+            {
+                "axis": "静息态闭眼范式下多篇原研究报告微状态 D 持续时间缩短",
+                "summary": "据综述转述，多篇原研究观察到微状态 D 持续时间与症状严重度呈负相关（p < .05），但均为横断面关联且具体样本量与伪迹阈值需核对原文。",
+                "review_attribution": "a",
+                "epistemic_tag": "[相关性]",
+                "pages": [2],
+                "key_points": [],
+            },
+        ],
+        "methodology_or_framework": {
+            "title": "三、综述组织框架（叙事综述，无定量元分析池化）",
+            "summary": "本文为叙事性综述（narrative review），不采集新被试数据，也不做定量效应量合并；作者按经典四类模板学派、高维数据驱动聚类学派与动态转移概率学派三个维度归类近 15 年文献。",
+            "steps": [
+                "维度一：空间模板选择（固定 A/B/C/D vs. 数据驱动最优聚类数）。",
+                "维度二：时间动态指标（持续时间 duration、覆盖率 coverage、转移概率 transition probability）。",
+            ],
+            "pages": [1, 2],
+            "table": None,
+        },
+        "deep_dive": [],
         "figures": [
             {
                 "id": "Fig. 1",
@@ -309,7 +376,7 @@ class TestIRExtraction(unittest.TestCase):
     def test_fenced_json_with_surrounding_prose(self):
         payload = _sample_empirical_ir()
         raw = (
-            "好的，我已经仔细阅读了论文和页面截图，下面是生成的 guide-ir/v5：\n\n"
+            "好的，我已经仔细阅读了论文和页面截图，下面是生成的 guide-ir/v6：\n\n"
             "```json\n"
             + json.dumps(payload, ensure_ascii=False, indent=2)
             + "\n```\n\n希望这份指南对你有帮助！如需修改请告诉我。"
@@ -354,16 +421,18 @@ class TestIRSchemaValidation(unittest.TestCase):
 
     def test_bare_epistemic_tag_normalized(self):
         ir = _sample_empirical_ir()
-        ir["page1_card"]["epistemic_tags"] = ["相关性", "[原研究结果]"]
+        ir["executive_brief"]["epistemic_tags"] = ["相关性", "[原研究结果]"]
+        ir["research_questions"][0]["claims"][0]["epistemic_tag"] = "相关性"
         norm = validate_ir(ir, n_pages=3)
-        self.assertEqual(norm["page1_card"]["epistemic_tags"], ["[相关性]", "[原研究结果]"])
+        self.assertEqual(norm["executive_brief"]["epistemic_tags"], ["[相关性]", "[原研究结果]"])
+        self.assertEqual(norm["research_questions"][0]["claims"][0]["epistemic_tag"], "[相关性]")
 
     def test_invalid_enums_and_missing_fields(self):
         ir = _sample_empirical_ir()
-        ir["schema"] = "guide-ir/v4"
+        ir["schema"] = "guide-ir/v5"
         ir["paper"]["paper_type"] = "blog_post"
-        ir["page1_card"]["epistemic_tags"] = ["[瞎编标签]"]
-        ir["deep_dive"][0]["blocks"][0]["review_attribution"] = "z"
+        ir["executive_brief"]["epistemic_tags"] = ["[瞎编标签]"]
+        ir["research_questions"][0]["claims"][0]["review_attribution"] = "z"
         ir["writing_exercises"][0]["move_type"] = "Conclusion"
         with self.assertRaises(IRValidationError) as ctx:
             validate_ir(ir, n_pages=3)
@@ -374,10 +443,18 @@ class TestIRSchemaValidation(unittest.TestCase):
         self.assertIn("review_attribution", msg)
         self.assertIn("move_type", msg)
 
+    def test_requires_research_questions_or_review_axes(self):
+        ir = _sample_empirical_ir()
+        ir["research_questions"] = []
+        ir["review_axes"] = []
+        with self.assertRaises(IRValidationError) as ctx:
+            validate_ir(ir, n_pages=3)
+        self.assertIn("research_questions / review_axes", str(ctx.exception))
+
     def test_page_bounds_and_non_int_page(self):
         ir = _sample_empirical_ir(n_pages=3)
         ir["figures"][0]["page"] = 5  # > n_pages
-        ir["writing_exercises"][0]["page"] = "1-2"  # trap 14 regression
+        ir["writing_exercises"][0]["page"] = "1-2"
         with self.assertRaises(IRValidationError) as ctx:
             validate_ir(ir, n_pages=3)
         msg = str(ctx.exception)
@@ -386,12 +463,12 @@ class TestIRSchemaValidation(unittest.TestCase):
 
     def test_invalid_bboxes(self):
         for bad_bbox in (
-            [0.5, 0.2, 0.4, 0.8],   # x0 >= x1
-            [0.1, 0.8, 0.9, 0.2],   # y0 >= y1
-            [-0.1, 0.1, 0.5, 0.5],  # < 0
-            [0.1, 0.1, 1.2, 0.5],   # > 1
-            [0.1, 0.1, 0.102, 0.5], # degenerate width
-            [0.1, 0.2, 0.3],        # wrong length
+            [0.5, 0.2, 0.4, 0.8],
+            [0.1, 0.8, 0.9, 0.2],
+            [-0.1, 0.1, 0.5, 0.5],
+            [0.1, 0.1, 1.2, 0.5],
+            [0.1, 0.1, 0.102, 0.5],
+            [0.1, 0.2, 0.3],
         ):
             ir = copy.deepcopy(_sample_empirical_ir())
             ir["figures"][0]["bbox"] = bad_bbox
@@ -401,10 +478,15 @@ class TestIRSchemaValidation(unittest.TestCase):
     def test_null_optional_lists_normalized(self):
         ir = _sample_empirical_ir(n_pages=3)
         ir["extraction_warnings"] = None
-        ir["page1_card"]["epistemic_tags"] = None
-        ir["page1_card"]["key_numbers"] = None
-        ir["deep_dive"][1]["blocks"] = None
-        ir["deep_dive"][1]["pages"] = None
+        ir["executive_brief"]["epistemic_tags"] = None
+        ir["executive_brief"]["key_numbers"] = None
+        ir["background_threads"][0]["pages"] = None
+        ir["research_questions"][0]["claims"][0]["pages"] = None
+        ir["review_axes"] = None
+        ir["methodology_or_framework"]["steps"] = None
+        ir["methodology_or_framework"]["pages"] = None
+        ir["deep_dive"][0]["blocks"] = None
+        ir["deep_dive"][0]["pages"] = None
         ir["figures"] = None
         ir["socratic_hooks"] = {
             "deep_dive_questions": None,
@@ -412,33 +494,36 @@ class TestIRSchemaValidation(unittest.TestCase):
         }
         norm = validate_ir(ir, n_pages=3)
         self.assertEqual(norm["extraction_warnings"], [])
-        self.assertEqual(norm["page1_card"]["epistemic_tags"], [])
-        self.assertEqual(norm["page1_card"]["key_numbers"], [])
-        self.assertEqual(norm["deep_dive"][1]["blocks"], [])
-        self.assertEqual(norm["deep_dive"][1]["pages"], [])
+        self.assertEqual(norm["executive_brief"]["epistemic_tags"], [])
+        self.assertEqual(norm["executive_brief"]["key_numbers"], [])
+        self.assertEqual(norm["background_threads"][0]["pages"], [])
+        self.assertEqual(norm["research_questions"][0]["claims"][0]["pages"], [])
+        self.assertEqual(norm["review_axes"], [])
+        self.assertEqual(norm["methodology_or_framework"]["steps"], [])
+        self.assertEqual(norm["methodology_or_framework"]["pages"], [])
+        self.assertEqual(norm["deep_dive"][0]["blocks"], [])
+        self.assertEqual(norm["deep_dive"][0]["pages"], [])
         self.assertEqual(norm["figures"], [])
         self.assertEqual(norm["socratic_hooks"]["deep_dive_questions"], [])
         self.assertEqual(norm["socratic_hooks"]["grading_rubric"], [])
 
     def test_table_validation_and_null_normalization(self):
         ir = _sample_empirical_ir(n_pages=3)
-        ir["deep_dive"][0]["blocks"][1]["table"] = {
+        ir["methodology_or_framework"]["table"] = {
             "headers": ["Col A", "Col B"],
             "rows": [["x", None], [123, 4.5]],
         }
         norm = validate_ir(ir, n_pages=3)
         self.assertEqual(
-            norm["deep_dive"][0]["blocks"][1]["table"]["rows"],
+            norm["methodology_or_framework"]["table"]["rows"],
             [["x", "—"], [123, 4.5]],
         )
 
-        # Null headers and null rows normalize cleanly
         ir_null = _sample_empirical_ir(n_pages=3)
-        ir_null["deep_dive"][0]["blocks"][1]["table"] = {"headers": None, "rows": None}
+        ir_null["methodology_or_framework"]["table"] = {"headers": None, "rows": None}
         norm_null = validate_ir(ir_null, n_pages=3)
-        self.assertEqual(norm_null["deep_dive"][0]["blocks"][1]["table"], {"headers": [], "rows": []})
+        self.assertEqual(norm_null["methodology_or_framework"]["table"], {"headers": [], "rows": []})
 
-        # Malformed tables must raise IRValidationError
         for bad_table in (
             "not-a-dict",
             ["a", "b"],
@@ -448,7 +533,7 @@ class TestIRSchemaValidation(unittest.TestCase):
             {"headers": ["a"], "rows": [[{"nested": "bad"}]]},
         ):
             bad_ir = _sample_empirical_ir(n_pages=3)
-            bad_ir["deep_dive"][0]["blocks"][1]["table"] = bad_table
+            bad_ir["methodology_or_framework"]["table"] = bad_table
             with self.assertRaises(IRValidationError, msg=f"Should reject table={bad_table!r}"):
                 validate_ir(bad_ir, n_pages=3)
 
@@ -456,6 +541,8 @@ class TestIRSchemaValidation(unittest.TestCase):
         ir = _sample_empirical_ir(n_pages=3)
         ir["paper"]["venue"] = 2026
         ir["paper"]["doi"] = ["10.1234/abc"]
+        ir["research_questions"][0]["id"] = 1
+        ir["methodology_or_framework"]["title"] = False
         ir["deep_dive"][0]["blocks"][0]["title"] = {"bad": True}
         ir["figures"][0]["title"] = 42
         ir["writing_exercises"][0]["move_name"] = False
@@ -466,6 +553,8 @@ class TestIRSchemaValidation(unittest.TestCase):
         for field in (
             "paper.venue",
             "paper.doi",
+            "research_questions[0].id",
+            "methodology_or_framework.title",
             "deep_dive[0].blocks[0].title",
             "figures[0].title",
             "writing_exercises[0].move_name",
@@ -497,6 +586,20 @@ class TestBinarySaveGuide(unittest.TestCase):
 
 
 class TestCropper(unittest.TestCase):
+    def test_default_padding_tightened_to_006(self):
+        self.assertAlmostEqual(DEFAULT_PADDING, 0.006, places=6)
+        px0, py0, px1, py1 = clamp_and_pad_bbox([0.1, 0.2, 0.9, 0.8])
+        self.assertAlmostEqual(px0, 0.094, places=6)
+        self.assertAlmostEqual(py0, 0.194, places=6)
+        self.assertAlmostEqual(px1, 0.906, places=6)
+        self.assertAlmostEqual(py1, 0.806, places=6)
+
+        parser = build_parser()
+        args = parser.parse_args(["compile", "dummy.json"])
+        self.assertAlmostEqual(args.padding, 0.006, places=6)
+        args_override = parser.parse_args(["compile", "dummy.json", "--padding", "0.012"])
+        self.assertAlmostEqual(args_override.padding, 0.012, places=6)
+
     def test_clamp_and_pad_edges(self):
         px0, py0, px1, py1 = clamp_and_pad_bbox([0.005, 0.005, 0.995, 0.995], padding=0.02)
         self.assertEqual((px0, py0, px1, py1), (0.0, 0.0, 1.0, 1.0))
@@ -528,7 +631,7 @@ class TestPrepareHandoff(unittest.TestCase):
             pngs = list(handoff.glob("page-*.png"))
             self.assertGreaterEqual(len(pngs), 1)
             prompt_text = (handoff / "PROMPT.md").read_text(encoding="utf-8")
-            self.assertIn("guide-ir/v5", prompt_text)
+            self.assertIn(SCHEMA_VERSION, prompt_text)
             self.assertIn("`n_pages`", prompt_text)
 
     def test_prepare_rerun_cleans_stale_page_pngs(self):
@@ -544,12 +647,6 @@ class TestPrepareHandoff(unittest.TestCase):
                 sorted(p.name for p in handoff.glob("page-*.png")),
                 ["page-001.png", "page-002.png", "page-003.png"],
             )
-            self.assertEqual(
-                sorted(p.name for p in pages_dir.glob("page-*.png")),
-                ["page-001.png", "page-002.png", "page-003.png"],
-            )
-
-            # Re-run with narrower page selection: stale page-001.png and page-003.png must be removed
             prepare_paper(pdf, out_root=root / "extracted", dpi=150, explicit_pages=[2])
             self.assertEqual(
                 sorted(p.name for p in handoff.glob("page-*.png")),
@@ -581,21 +678,22 @@ class TestCompileEndToEnd(unittest.TestCase):
             with pymupdf.open(str(out_emp)) as doc:
                 self.assertGreaterEqual(len(doc), 2)
                 p1_text = doc[0].get_text()
-                p2_text = doc[1].get_text()
                 full_text = "\n".join(page.get_text() for page in doc)
-                # Page 1 strict fit: triage verdict on page 1, deep-dive section starts on page 2
-                self.assertIn("精读决策建议", p1_text)
-                self.assertIn("一、研究设计与预处理参数", p2_text)
+                # Page-flow: Executive Brief AND Background Threads flow naturally onto Page 1
+                self.assertIn("核心判断", p1_text)
+                self.assertIn("研究背景与脉络", p1_text)
+                self.assertIn("RQ1", full_text)
+                self.assertIn("RQ2", full_text)
                 # Special Typst characters preserved literally
                 for token in ("#tag", "$x$", "@ref", "*bold*", "_it_", "<ok>", "\\slash", "[br]"):
                     self.assertIn(token, full_text)
                 # CJK + math/statistical symbols preserved
                 for sym in ("η² = 0.24", "10⁻³", "±100 μV", "α ≤ 0.01", "r ≥ 0.45", "3 × 40"):
                     self.assertIn(sym, full_text)
-                # Fallback card rendered for uninspected Table 2
+                # Fallback note rendered for uninspected Table 2
                 self.assertIn("原图未嵌入", full_text)
 
-            # 2. Review paper (3-tier attribution + no empirical Methods template)
+            # 2. Review paper (3-tier attribution + tag deduplication)
             rev_pdf = _make_sample_academic_pdf(root / "review.pdf", review=True)
             out_rev, warn_rev = compile_ir_to_pdf(
                 _sample_review_ir(),
@@ -605,12 +703,17 @@ class TestCompileEndToEnd(unittest.TestCase):
             self.assertEqual(warn_rev, [], f"Unexpected warnings: {warn_rev}")
             with pymupdf.open(str(out_rev)) as doc:
                 self.assertGreaterEqual(len(doc), 2)
-                p1_text = doc[0].get_text()
                 full_text = "\n".join(page.get_text() for page in doc)
-                self.assertIn("综述组织框架与学派脉络", p1_text)
+                self.assertIn("综述主线与学派分歧", full_text)
                 self.assertIn("(a) 原研究结果", full_text)
                 self.assertIn("(b) 综述作者观点·未核原文", full_text)
                 self.assertIn("(c) 领域共识", full_text)
+                # Axis 3 has review_attribution='a' + distinct epistemic_tag='[相关性]' -> both kept
+                self.assertIn("[相关性]", full_text)
+                # Overlapping tags on Axis 1 ('b' + '[综述作者观点·未核原文]') and Axis 2 ('c' + '[领域共识]')
+                # appear only in executive_brief (1 time each), NOT duplicated in review_axes!
+                self.assertEqual(full_text.count("[综述作者观点·未核原文]"), 1)
+                self.assertEqual(full_text.count("[领域共识]"), 1)
 
     def test_cli_validate_and_compile(self):
         with TemporaryDirectory() as tmp:
@@ -634,11 +737,10 @@ class TestCompileEndToEnd(unittest.TestCase):
                 "deep_dive_questions": None,
                 "grading_rubric": None,
             }
-            ir["deep_dive"][0]["blocks"][1]["table"] = {
+            ir["methodology_or_framework"]["table"] = {
                 "headers": ["Metric", "Value"],
                 "rows": [["x", None], ["y", 42]],
             }
-            # Also add a block with null headers/rows to verify it skips cleanly
             ir["deep_dive"][0]["blocks"].append(
                 {
                     "title": "空表边界测试",
@@ -700,7 +802,6 @@ class TestWebSkillAndPromptSync(unittest.TestCase):
         self.assertIsNotNone(desc_match, "Frontmatter must include a non-empty description")
         self.assertGreater(len(desc_match.group(1).strip()), 20)
 
-        # Must contain zero CLI/script execution directives or broken local-file references
         forbidden_patterns = (
             r"easy-paper\s+prepare",
             r"\bpython3?\b",
@@ -718,7 +819,6 @@ class TestWebSkillAndPromptSync(unittest.TestCase):
                 f"web-skill/SKILL.md must not contain forbidden pattern: {pat}",
             )
 
-        # Must cover both handoff/ bundle and direct PDF upload, plus embedded socratic-tutor workflow
         for required_token in (
             SCHEMA_VERSION,
             "handoff/",
@@ -733,36 +833,49 @@ class TestWebSkillAndPromptSync(unittest.TestCase):
         ):
             self.assertIn(required_token, text, f"web-skill/SKILL.md missing {required_token!r}")
 
-    def test_web_skill_and_layer2_prompt_stay_schema_consistent(self):
+    def test_web_skill_and_layer2_prompt_stay_schema_consistent_and_compile(self):
         required_top_keys = (
             "schema",
             "paper",
             "extraction_warnings",
-            "page1_card",
+            "executive_brief",
+            "background_threads",
+            "research_questions",
+            "review_axes",
+            "methodology_or_framework",
             "deep_dive",
             "figures",
             "writing_exercises",
             "socratic_hooks",
         )
-        for path in (self.WEB_SKILL_PATH, self.WEB_PROMPT_PATH):
-            text = path.read_text(encoding="utf-8")
-            self.assertIn(SCHEMA_VERSION, text, f"{path.name} missing {SCHEMA_VERSION}")
-            self.assertIn("socratic-tutor", text, f"{path.name} missing socratic-tutor section")
-            for key in required_top_keys:
-                self.assertIn(f'"{key}"', text, f"{path.name} missing top-level key {key!r}")
-            for ptype in PAPER_TYPES:
-                self.assertIn(ptype, text, f"{path.name} missing paper_type {ptype!r}")
-            for tag in EPISTEMIC_TAGS:
-                self.assertIn(tag, text, f"{path.name} missing epistemic tag {tag!r}")
-            for move in WRITING_MOVE_TYPES:
-                self.assertIn(move, text, f"{path.name} missing writing move {move!r}")
-            for label in REVIEW_ATTRIBUTIONS.values():
-                self.assertIn(label, text, f"{path.name} missing review attribution {label!r}")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, path in enumerate((self.WEB_SKILL_PATH, self.WEB_PROMPT_PATH)):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(SCHEMA_VERSION, text, f"{path.name} missing {SCHEMA_VERSION}")
+                self.assertIn("socratic-tutor", text, f"{path.name} missing socratic-tutor section")
+                for key in required_top_keys:
+                    self.assertIn(f'"{key}"', text, f"{path.name} missing top-level key {key!r}")
+                for ptype in PAPER_TYPES:
+                    self.assertIn(ptype, text, f"{path.name} missing paper_type {ptype!r}")
+                for tag in EPISTEMIC_TAGS:
+                    self.assertIn(tag, text, f"{path.name} missing epistemic tag {tag!r}")
+                for move in WRITING_MOVE_TYPES:
+                    self.assertIn(move, text, f"{path.name} missing writing move {move!r}")
+                for label in REVIEW_ATTRIBUTIONS.values():
+                    self.assertIn(label, text, f"{path.name} missing review attribution {label!r}")
 
-            # Embedded JSON template must itself parse and pass strict validate_ir()
-            parsed = extract_ir_json(text)
-            validated = validate_ir(parsed)
-            self.assertEqual(validated["schema"], SCHEMA_VERSION)
+                # Embedded JSON template must extract, validate, and compile to PDF with 0 warnings
+                parsed = extract_ir_json(text)
+                validated = validate_ir(parsed)
+                self.assertEqual(validated["schema"], SCHEMA_VERSION)
+                out_pdf, warnings = compile_ir_to_pdf(
+                    validated,
+                    output_pdf=root / f"example-{idx}.pdf",
+                    pdf_path=None,
+                )
+                self.assertEqual(warnings, [], f"{path.name} compiled with warnings: {warnings}")
+                self.assertTrue(out_pdf.is_file())
 
 
 if __name__ == "__main__":

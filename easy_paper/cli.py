@@ -1,4 +1,4 @@
-"""CLI entrypoint for easy-paper v5 (`prepare`, `compile`, `validate`)."""
+"""CLI entrypoint for easy-paper v6 (`prepare`, `compile`, `validate`)."""
 from __future__ import annotations
 
 import argparse
@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 from easy_paper.compiler import CompilationError, compile_from_text
+from easy_paper.cropper import DEFAULT_PADDING
 from easy_paper.ir_extract import IRExtractionError, extract_ir_json
-from easy_paper.ir_schema import IRValidationError, validate_ir
+from easy_paper.ir_schema import IRValidationError, SCHEMA_VERSION, validate_ir
 from easy_paper.prepare import prepare_paper
 import pdf2md
 
@@ -130,14 +131,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
     except (IRExtractionError, IRValidationError) as err:
         print(f"INVALID: {err}", file=sys.stderr)
         return 2
-    print("VALID guide-ir/v5")
+    print(f"VALID {SCHEMA_VERSION}")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="easy-paper",
-        description="easy-paper v5: Dual-Execution Shared JSON IR -> Typst PDF reading-guide CLI",
+        description="easy-paper v6: Dual-Execution Shared JSON IR -> Typst PDF reading-guide CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -155,18 +156,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_comp = sub.add_parser(
         "compile",
-        help="Extract & validate guide-ir/v5 JSON, crop figures, and compile Typst PDF",
+        help="Extract & validate guide-ir/v6 JSON, crop figures, and compile Typst PDF",
     )
     p_comp.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
     p_comp.add_argument("--pdf", help="Path to source PDF for high-DPI figure cropping")
     p_comp.add_argument("--extracted", help="Extracted folder from `prepare` (auto-resolves --pdf)")
     p_comp.add_argument("--out", help="Target PDF path (versioned as -r2.pdf if exists)")
     p_comp.add_argument("--dpi", type=int, default=300, help="Crop DPI for embedded figures")
-    p_comp.add_argument("--padding", type=float, default=0.015, help="Normalized bbox padding")
+    p_comp.add_argument("--padding", type=float, default=DEFAULT_PADDING, help="Normalized bbox padding")
     p_comp.add_argument("--keep-build-dir", help="Optional directory to preserve Typst build artifacts")
     p_comp.set_defaults(func=cmd_compile)
 
-    p_val = sub.add_parser("validate", help="Extract and validate a guide-ir/v5 JSON payload")
+    p_val = sub.add_parser("validate", help="Extract and validate a guide-ir/v6 JSON payload")
     p_val.add_argument("ir", help="Path to guide-ir.json or raw pasted model output ('-' for stdin)")
     p_val.add_argument("--n-pages", type=int, default=None, help="Authoritative PDF page count")
     p_val.set_defaults(func=cmd_validate)

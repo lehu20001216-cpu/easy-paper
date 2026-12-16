@@ -32,7 +32,24 @@ def load_extractor():
 PIPELINE_VERSION = 2
 
 # pdf-inspector emits section headings as bold runs (**3. Results**), not ATX headings.
-REF_HEAD = re.compile(r"(?:^|(?<=\s))(?:#{1,4}\s*|\*\*)(references|bibliography|literature cited)\**\b", re.I)
+REF_HEAD = re.compile(
+    r"(?:^|(?<=\s))(?:#{1,4}\s*|\*\*)(?:\d+\.?\s*)?(references|bibliography|literature cited)\**\b",
+    re.I,
+)
+PLAIN_REF_HEAD = re.compile(
+    r"^\s*(?:\d+\.?\s*)?(?:references|bibliography|literature cited)\s*$",
+    re.I,
+)
+REVIEW_TITLE_EXCLUDE = re.compile(
+    r"\b(?:institutional\s+review|review\s+board|peer\s+review|ethics\s+review)\b",
+    re.I,
+)
+REVIEW_TITLE = re.compile(
+    r"(?:\b(?:systematic|scoping|narrative|critical|literature|integrative|umbrella|mini[- ]?)\s*review\b"
+    r"|(?:[:\-–—]\s*(?:a\s+)?review\s*$)"
+    r"|\ba\s+review\s+of\b)",
+    re.I,
+)
 # A caption is "Fig. 1." (Elsevier) or "FIGURE 1 |" (Frontiers). The delimiter after the
 # number is what separates it from an in-text mention ("as shown in Fig. 1, ..."), which is
 # followed by a comma or a word. Add delimiters here as new publishers turn up.
@@ -128,9 +145,12 @@ def refs_by_shape(pages):
     A reference list has a shape no heading can hide: a long run of citation-shaped
     lines at the end of the paper. Returns (page_index, line_index) or None.
     """
-    flat = [(pi, li, line.strip())
-            for pi, md in enumerate(pages)
-            for li, line in enumerate(md.splitlines())]
+    flat = [
+        (pi, li, line.strip())
+        for pi, md in enumerate(pages)
+        for li, line in enumerate(md.splitlines())
+        if line.strip()
+    ]
     if not flat:
         return None
     marks = [cite_like(l) for _, _, l in flat]
@@ -181,12 +201,18 @@ def split_refs(pages):
 
 
 def split_at_heading(pages):
+    n_pages = len(pages)
     for i, md in enumerate(pages):
         lines = md.splitlines()
         for j, line in enumerate(lines):
             m = REF_HEAD.search(line)
             if m:
                 return partition_references(pages, i, j, m.start())
+            if PLAIN_REF_HEAD.match(line) and (
+                (n_pages > 1 and i >= n_pages // 2)
+                or (n_pages == 1 and j >= len(lines) // 2)
+            ):
+                return partition_references(pages, i, j, 0)
     return pages, ""
 
 
@@ -238,13 +264,32 @@ def page_markdown(pages):
     return "\n\n".join(f"<!-- Page {i} -->\n{md}" for i, md in enumerate(pages, 1))
 
 
-def is_primary(headings, shredded, body):
+def _has_review_title(headings, body, title=""):
+    candidates = []
+    if title:
+        candidates.append(title)
+    candidates.extend(headings[:2])
+    body_lines = [
+        line.strip().strip("*# ").strip()
+        for line in body.splitlines()
+        if line.strip() and not line.strip().startswith("<!--")
+    ]
+    candidates.extend(body_lines[:5])
+    for cand in candidates:
+        if REVIEW_TITLE.search(cand) and not REVIEW_TITLE_EXCLUDE.search(cand):
+            return True
+    return False
+
+
+def is_primary(headings, shredded, body, title=""):
     """Empirical-content hint only; classify the paper by reading its content.
 
     Same two-tier shape as split_refs, and for the same reason: the heading path
     fails silently on whole publishers, and a per-file success line hides it.
     Returns (primary, from_headings) so the caller can say which evidence decided.
     """
+    if _has_review_title(headings, body, title=title):
+        return False, False
     if any(PRIMARY.match(h) for h in headings):
         return True, True
     if shredded and any(PRIMARY_FLAT.search(h.replace(" ", "")) for h in headings):
@@ -328,7 +373,8 @@ def run(pdf_path, outroot, force=False):
             if m and not CAPTION.match(m.group(1)):
                 headings.append(m.group(1).strip())
     shredded = [h for h in headings if SHRED.search(h)]
-    primary, from_headings = is_primary(headings, shredded, body)
+    stem_title = pdf_path.stem.replace("-", " ").replace("_", " ")
+    primary, from_headings = is_primary(headings, shredded, body, title=stem_title)
 
     warnings = []
     if cls.pages_needing_ocr:

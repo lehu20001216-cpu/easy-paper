@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "easy-paper"
-version = "5.0.0"
+version = "6.0.0"
 description = "Dual-Execution Shared JSON IR academic paper reading-guide system compiling to PDF via Typst."
 readme = "README.md"
 license = "MIT"

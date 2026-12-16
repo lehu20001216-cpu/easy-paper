@@ -6,6 +6,8 @@ from typing import Iterable, Sequence
 
 from PIL import Image
 
+DEFAULT_PADDING = 0.006
+
 
 def load_pymupdf():
     """Import pymupdf cleanly (avoiding fitz deprecation warning on PyMuPDF 2.x)."""
@@ -25,7 +27,7 @@ def load_pymupdf():
 
 def clamp_and_pad_bbox(
     bbox: Sequence[float],
-    padding: float = 0.015,
+    padding: float = DEFAULT_PADDING,
 ) -> tuple[float, float, float, float]:
     """Expand normalized [x0, y0, x1, y1] by padding and strictly clamp to [0.0, 1.0]."""
     x0, y0, x1, y1 = (float(v) for v in bbox)
@@ -79,7 +81,7 @@ def crop_figure(
     page: int,
     bbox: Sequence[float],
     out_path: str | Path,
-    padding: float = 0.015,
+    padding: float = DEFAULT_PADDING,
     dpi: int = 300,
 ) -> Path:
     """Crop a normalized [x0, y0, x1, y1] region from a 1-based PDF page at high DPI.

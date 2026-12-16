@@ -1,25 +1,25 @@
-# easy-paper (v5)
+# easy-paper (v6)
 
-A **Dual-Execution Shared JSON IR** academic paper reading-guide system that turns any academic PDF (empirical, review/survey, theoretical, meta-analysis, or methodological) into a self-contained, illustrated **Chinese + English PDF reading guide** compiled deterministically via **Typst**.
+A **Dual-Execution Shared JSON IR (`guide-ir/v6`)** academic paper reading-guide system that turns any academic PDF (empirical, review/survey, theoretical, meta-analysis, or methodological) into a self-contained, publication-grade **Tufte-grid Chinese + English PDF reading guide** compiled deterministically via **Typst**.
 
-## Key Features (v5)
+## Key Features (v6)
 
-- **Dual-Execution Architecture over `guide-ir/v5`**:
+- **Inverted-Pyramid Progressive Disclosure (`guide-ir/v6`)**:
+  - Replaces rigid single-sentence overview slots with variable-cardinality structures: `executive_brief` (`one_line_takeaway`, `triage_verdict`, `key_numbers[]`) -> `background_threads[]` -> `research_questions[]` (`claim -> evidence -> boundary`) & `review_axes[]` -> `methodology_or_framework` -> `deep_dive[]` (Information Scent conclusion-style headlines), `figures[]`, `writing_exercises[]`, and `socratic_hooks`.
+- **Editorial Tufte Typography (De-boxed Print Layout)**:
+  - Clean academic masthead, `0.4pt` hairline rules, and booktabs three-line tables (zero dark-blue banners, zero rounded gray card boxes, zero pastel pills).
+  - **Asymmetric reading grid**: ~70% serif main column (34–38 CJK chars/line) + ~27% sans-serif right sidenote column (`PDF p.X`, restrained epistemic tags, deduplicated `(a)/(b)/(c)` review attribution, key stats), with full-width figures and wide tables.
+  - **Page-Flow pagination**: Sections flow naturally across pages without forced empty half-pages.
+  - **Dual font fallback chains**: Automatically resolves system serif body fonts (`Noto Serif CJK SC`, `Source Han Serif SC`, `SimSun`, `Georgia`, `DejaVu Serif`, etc.) + sans headings/sidenotes (`Noto Sans CJK SC`, `Microsoft YaHei`, `DejaVu Sans`, etc.) + monospace/tabular numerals with zero missing glyphs (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
+- **Dual-Execution Architecture over `guide-ir/v6`**:
   1. **Split-Brain Handoff (CLI + Web Gemini / Gem)**: Run local 0-token CLI `prepare` -> upload the generated `handoff/` bundle (`body.md`, key page PNGs, `meta.json`, `figures.json`) to a Web vision model configured with the zero-script pure-prompt **`web-skill/SKILL.md`** (or paste `handoff/PROMPT.md`) -> paste the returned JSON back into local CLI `compile`.
   2. **Single-Agent End-to-End**: A capable local coding/vision agent runs both Layer 1 (`prepare` / `compile`) and Layer 2 (`guide-ir.json` generation) directly via root `SKILL.md`.
 - **Zero-Script Pure-Prompt Web Skill (`web-skill/SKILL.md`)**:
   - 100% self-contained single-file Agent Skill for Web Gemini / Gemini Gems / web-only vision agents — no `scripts/`, no shell commands, and no local-file dependencies.
-  - Supports both `handoff/` bundles (best page-number & `bbox` precision) and direct raw PDF uploads, and includes an embedded **`socratic-tutor`** workflow for post-reading Socratic Q&A and IMRaD English writing micro-exercise grading in the same chat.
-- **PDF-Only, Progressive-Disclosure Layout**:
-  - **Page 1**: Strict **1-page (1-minute) causal logic-chain triage card** (`Background -> Research Question -> Methods / Review Organization -> Core Results -> Conclusion & Boundaries`).
-  - **Page 2+**: Illustrated deep-dive sections, lossless high-DPI cropped figure/table walkthroughs, post-reading IMRaD English writing micro-exercises, and `socratic-tutor` Q&A / grading hooks.
-- **Epistemic Guardrails Built Into the Schema**:
-  - Foreground epistemic tags (`[相关性]`, `[因果]`, `[作者推断]`, `[综述作者观点·未核原文]`, `[提取预警]`, etc.) and anti-causalization rules.
-  - 3-tier review attribution `(a) 原研究结果` / `(b) 综述作者观点·未核原文` / `(c) 领域共识` without forcing empirical templates onto review papers.
-  - `inspected: true` verification gate for figure cropping with graceful fallback to page-pointer cards.
+  - Supports both `handoff/` bundles and direct raw PDF uploads, with an embedded **`socratic-tutor`** workflow for post-reading Socratic Q&A and IMRaD English writing micro-exercise grading.
 - **Safe, Fast, Cross-Platform Compilation**:
   - Native Typst JSON loading (`json("render-data.json")`) — immune to special character injection (`#`, `$`, `@`, `*`, `_`, `<`, `>`, `\`).
-  - Automatic cross-platform CJK + Latin + math/stats symbol font fallback (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
+  - Tightened lossless high-DPI figure cropping (`padding=0.006` default, configurable via `--padding`) with `inspected: true` gating and graceful fallback pointers.
   - Non-overwriting binary versioning via `save_guide.py` (`-r2.pdf`, `-r3.pdf`, ...).
 
 ## Installation
@@ -49,11 +49,11 @@ Outputs `output/extracted/<slug>-<sha256[:6]>/`:
 
 ### 2. Layer 2 — Generate `guide-ir.json`
 
-Choose one of three ways to run Layer 2 (all emit the exact same `guide-ir/v5` JSON):
+Choose one of three ways to run Layer 2 (all emit the exact same `guide-ir/v6` JSON):
 
 - **Option A — Web Gemini / Gemini Gem (`web-skill/SKILL.md`, recommended for web-only workflows)**:
   1. **Install once**: Copy the entire contents of `web-skill/SKILL.md` into a **Gemini Gem** (Instructions field) or install `web-skill/` as a pure-prompt Agent Skill in any web-only vision agent. It has **zero scripts, zero CLI calls, and zero local-file dependencies**.
-  2. **Upload materials**: Upload the `handoff/` files (`body.md`, `meta.json`, `figures.json`, and key `page-*.png`) generated by Step 1 — or upload a raw PDF directly (using `handoff/` gives the best page-number accuracy, extraction warnings, and `bbox` precision).
+  2. **Upload materials**: Upload the `handoff/` files (`body.md`, `meta.json`, `figures.json`, and key `page-*.png`) generated by Step 1 — or upload a raw PDF directly.
   3. **Copy the JSON**: Save the returned ```` ```json ```` block (or full raw response) as `guide-ir.txt` and run Step 3 (`compile`) locally.
   4. **Stay in the same chat for `socratic-tutor`**: Ask follow-up questions to start guided Socratic Q&A, or paste your drafted English sentences from `writing_exercises` for rubric-based grading.
 - **Option B — One-Off Split-Brain Paste (`handoff/PROMPT.md`)**: Upload `handoff/` files to Web Gemini / Neon, paste the pre-filled `handoff/PROMPT.md`, and save the raw response to `guide-ir.txt` (no need to strip prose or ```` ```json ```` fences).
@@ -86,7 +86,7 @@ Every compiled PDF includes a **Socratic Tutor** section with paper-specific dee
 ```bash
 python test_pdf2md.py
 python -m unittest test_regressions.py
-python -m unittest test_v5.py
+python -m unittest test_v6.py
 ```
 
 ## Credits and License

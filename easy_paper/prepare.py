@@ -114,7 +114,7 @@ def prepare_paper(
     (handoff_dir / "PROMPT.md").write_text(prompt_text, encoding="utf-8")
 
     readme_handoff = (
-        "easy-paper v5 Split-Brain Handoff 操作指引\n"
+        "easy-paper v6 Split-Brain Handoff 操作指引\n"
         "==========================================\n\n"
         "1. 将本文件夹内的 body.md 与所有 page-*.png 上传到 Web Gemini / Neon 等强视觉大模型。\n"
         "2. 复制并发送 PROMPT.md 中的全部内容。\n"

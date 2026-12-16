@@ -1,25 +1,25 @@
 ---
 name: easy-paper
-description: Dual-Execution Shared JSON IR academic paper reading-guide system (v5). Extracts text and key figure pages deterministically, produces a source-grounded guide-ir/v5 JSON (via local agent or Web Gemini/Neon handoff), and compiles an illustrated Chinese+English academic reading-guide PDF via Typst with a strict 1-page causal logic-chain triage card, cropped figures, IMRaD English writing micro-exercises, and socratic-tutor hooks.
+description: Dual-Execution Shared JSON IR academic paper reading-guide system (v6). Extracts text and key figure pages deterministically, produces a source-grounded guide-ir/v6 JSON with inverted-pyramid progressive disclosure and Claims-Evidence Mapping (via local agent or Web Gemini/Neon handoff), and compiles an editorial Tufte-grid Chinese+English academic reading-guide PDF via Typst with cropped figures, booktabs tables, IMRaD English writing micro-exercises, and socratic-tutor hooks.
 ---
 
-# easy-paper v5 — Dual-Execution Academic Reading-Guide System
+# easy-paper v6 — Dual-Execution Editorial Academic Reading-Guide System
 
 Turn any academic paper PDF (empirical/experimental, review/survey, theoretical, meta-analysis, or methodological) into a **self-contained, publication-grade PDF reading guide** in accessible Chinese (preserving key English technical terms inline). The reader should only need to open the original PDF if the paper is exceptionally worth studying in full.
 
-**PDF-only output**: v5 replaces the legacy Markdown / Obsidian workflow with a deterministic **Typst -> PDF** pipeline driven by a shared JSON Intermediate Representation (`guide-ir/v5`).
+**PDF-only editorial output**: v6 upgrades the Shared JSON IR (`guide-ir/v6`) to variable-cardinality **Inverted-Pyramid Progressive Disclosure** + **Claims-Evidence Mapping**, compiled via **Typst** into a de-boxed **Tufte asymmetric reading grid** (70% serif reading column + 27% sans sidenote margin column, booktabs three-line tables, natural page-flow pagination).
 
 ---
 
-## Architecture: Two-Layer Dual-Execution over `guide-ir.json`
+## Architecture: Two-Layer Dual-Execution over `guide-ir/v6`
 
-`easy-paper` v5 supports two execution modes over the exact same `guide-ir/v5` contract:
+`easy-paper` v6 supports two execution modes over the exact same `guide-ir/v6` contract:
 
 1. **Single-Agent End-to-End** (capable local agent with vision):
    - Run Layer 1 `prepare` -> inspect `body.md`, `meta.json`, `figures.json`, and rendered `pages/page-*.png` -> write `guide-ir.json` -> run Layer 1 `compile` -> visually verify the output PDF.
-2. **Split-Brain Handoff** (weak local agent such as Hydrogen + strong Web model without local file access such as Web Gemini / Neon):
+2. **Split-Brain Handoff** (local CLI + strong Web model without local file access such as Web Gemini / Gemini Gem / Neon):
    - Local CLI runs `prepare` -> produces `<extracted>/handoff/` (`body.md`, `meta.json`, `figures.json`, key `page-*.png`, pre-filled `PROMPT.md`, and `README_HANDOFF.txt`).
-   - User uploads `handoff/` files to the Web model and pastes `PROMPT.md`.
+   - User uploads `handoff/` files to the Web model (using `web-skill/SKILL.md` or `PROMPT.md`).
    - User saves the Web model's raw response (prose + code fences are handled automatically) and runs local CLI `compile` to crop figures and compile the final PDF.
 
 ---
@@ -68,9 +68,9 @@ python -m easy_paper compile /path/to/guide-ir.json \
 
 What `compile` guarantees deterministically:
 - **Fault-tolerant JSON extraction**: cleanly strips surrounding prose, ```` ```json ```` fences, and commentary from raw Web model output before parsing.
-- **Strict schema validation**: enforces `schema == "guide-ir/v5"`, required fields, valid enums, integer page bounds (`1 <= page <= n_pages`), and normalized bbox bounds (`0 <= x0 < x1 <= 1`, `0 <= y0 < y1 <= 1`).
-- **Lossless high-DPI figure cropping**: crops verified figures (`inspected: true` + `bbox`) directly from the source PDF via `pymupdf` + `pillow` with safe padding and clamping; gracefully falls back to a clean page-pointer card when `inspected: false` or `bbox` is omitted.
-- **Safe Typst injection**: writes `render-data.json` and loads it natively via `#let data = json("render-data.json")` — NEVER raw string concatenation — so `#`, `$`, `@`, `*`, `_`, `<`, `>`, `\`, `[`, `]` never break compilation.
+- **Strict `guide-ir/v6` validation**: enforces `schema == "guide-ir/v6"`, required fields, valid enums, integer page bounds (`1 <= page <= n_pages`), normalized bbox bounds (`0 <= x0 < x1 <= 1`, `0 <= y0 < y1 <= 1`), and safe null-list / null-cell normalization.
+- **Lossless high-DPI figure cropping**: crops verified figures (`inspected: true` + `bbox`) directly from the source PDF via `pymupdf` + `pillow` with tightened default padding (`0.006`, overridable via `--padding`) and clamping; gracefully falls back to a clean page-pointer note when `inspected: false` or `bbox` is omitted.
+- **Editorial Tufte Typst typesetting**: loads `render-data.json` natively via `#let data = json("render-data.json")` (immune to `#`, `$`, `@`, `*`, `_`, `<`, `>`, `\`), resolves dual serif-body + sans-heading/sidenote + mono font fallback chains via `typst.Fonts`, deduplicates overlapping review attribution/epistemic tags, and flows naturally across pages with booktabs three-line tables.
 - **Non-overwriting binary versioning**: saves via `save_guide.py` (`open("xb")`), automatically incrementing to `-r2.pdf`, `-r3.pdf`, ... without overwriting existing PDFs.
 
 To validate an IR payload without compiling:
@@ -81,22 +81,26 @@ python -m easy_paper validate /path/to/guide-ir.json --n-pages 12
 
 ---
 
-## Layer 2 — Producing `guide-ir/v5` (Single-Agent or Web Model)
+## Layer 2 — Producing `guide-ir/v6` (Single-Agent or Web Model)
 
 Use the full schema and prompt specification in `prompts/layer2_web_prompt.md`. Core authoring rules:
 
-### 1. Progressive Disclosure & Strict Page 1 Budget
-- **Page 1** is a strict **1-page (1-minute) causal logic-chain triage card**:
-  `Background & Gap` -> `Research Question` -> `Methods / Review Organization` -> `Core Results` -> `Conclusion & Boundaries` + `Key Numbers` + `Triage Verdict`.
-- Respect the Page 1 character budgets in `prompts/layer2_web_prompt.md` so Page 1 fits cleanly on 1 page without spilling onto Page 2.
-- **Page 2+** delivers the illustrated deep dive, cropped figure walkthroughs, IMRaD English writing micro-exercises, and `socratic-tutor` handoff hooks.
+### 1. Inverted-Pyramid Progressive Disclosure & Variable Cardinality
+- **Layer 1 (`executive_brief`)**: Core verdict (`one_line_takeaway`), triage verdict (`triage_verdict`), epistemic summary tags, and `key_numbers[]`, plus top-level `extraction_warnings[]` (single source of truth).
+- **Layer 2 (Variable-Cardinality Skeleton)**:
+  - `background_threads[]` (1..N distinct background threads with conclusion-style `label` + `summary` + `pages[]`).
+  - `research_questions[]` (RQ1, RQ2, ... with `claims[]`: `claim` -> `evidence` -> `boundary`, `epistemic_tag`, optional `review_attribution`, `pages[]`).
+  - `review_axes[]` (for reviews/meta-analyses: 1..N organizing axes/debates with `(a)/(b)/(c)` attribution).
+  - `methodology_or_framework` (summary, `steps[]`, `pages[]`, optional booktabs `table`).
+- **Layer 3 (Deep Dive & Practice)**: `deep_dive[]` (conclusion-style Information Scent headlines), `figures[]`, `writing_exercises[]`, and `socratic_hooks`.
+- **Information Scent**: Never write vague template headings ("研究背景", "核心结果"); write concise conclusion-style phrases.
 
 ### 2. Universal Paper-Type Adaptation
-- Classify `paper.paper_type` from content (never blindly from `meta.json`'s legacy `has_primary_data` hint): `empirical | review | theoretical | meta_analysis | methodological`.
-- For **review papers** without a Methods section, honestly describe how the review organizes perspectives, schools of thought, or taxonomies — never force an empirical template.
+- Classify `paper.paper_type` from content (`empirical | review | theoretical | meta_analysis | methodological`).
+- For **review papers** without a Methods section, populate `review_axes[]` and describe the review's organizing framework honestly in `methodology_or_framework` — never force an empirical template.
 
 ### 3. Epistemic Rigor, Anti-Causalization & 3-Tier Review Attribution
-- Attach foreground `epistemic_tag` pills (`[因果]`, `[相关性]`, `[作者推断]`, `[综述作者观点·未核原文]`, `[原研究结果]`, `[领域共识]`, `[提取预警]`, `[方法局限]`) directly onto claims.
+- Attach canonical epistemic tags (`[因果]`, `[相关性]`, `[作者推断]`, `[综述作者观点·未核原文]`, `[原研究结果]`, `[领域共识]`, `[提取预警]`, `[方法局限]`) onto claims and blocks; rendered cleanly in the Tufte sidenote column.
 - **Anti-causalization**: never upgrade correlational, cross-sectional, or covariate-adjusted findings into causal verbs ("causes", "drives", "proves").
 - **3-Tier Review Attribution (`review_attribution`)** for review papers:
   - `"a"` -> `(a) 原研究结果`
@@ -106,8 +110,8 @@ Use the full schema and prompt specification in `prompts/layer2_web_prompt.md`. 
 
 ### 4. Visual Inspection & Bbox Grounding (`figures[]`)
 - Inspect the rendered `pages/page-XXX.png` images before describing axes, waveforms, subgroups, or error bars.
-- Set `"inspected": true` and provide normalized `"bbox": [x0, y0, x1, y1]` ONLY when you visually inspected that page image.
-- If a figure was not visually inspected, set `"inspected": false` and `"bbox": null`, attribute the description to text/caption, and let `compile` render the fallback pointer card.
+- Set `"inspected": true` and provide normalized `"bbox": [x0, y0, x1, y1]` ONLY when you visually inspected that page image. Keep bboxes tight around axes, legends, and captions so adjacent body text is excluded.
+- If a figure was not visually inspected, set `"inspected": false` and `"bbox": null`, attribute the description to text/caption, and let `compile` render the fallback pointer.
 
 ### 5. Post-Reading IMRaD English Writing Micro-Exercises (`writing_exercises[]`)
 - Default to **1–2 paper-matched micro-exercises** (expandable up to all 4 IMRaD moves when requested).
@@ -117,8 +121,8 @@ Use the full schema and prompt specification in `prompts/layer2_web_prompt.md`. 
 
 ### 6. Seamless Integration with `socratic-tutor`
 Populate `socratic_hooks` (`deep_dive_questions[]` and `grading_rubric[]`) in `guide-ir.json`:
-- **Post-reading Q&A deep-dives**: After reading the compiled PDF, the user can invoke `socratic-tutor` with the PDF or `guide-ir.json` to drill into causal assumptions, alternative explanations, and methodological boundaries.
-- **Agent grading of English writing micro-exercises**: When the user submits their drafted English sentences for `writing_exercises[]`, `socratic-tutor` grades them against `grading_rubric[]` and the paper's verified, non-overclaiming `source_sentence` — checking epistemic strength (no causal overclaim on correlational data), preserved condition/sample boundaries, and academic clarity.
+- **Post-reading Q&A deep-dives**: After reading the compiled PDF, the user can invoke `socratic-tutor` (or continue in the Web Gemini chat) to drill into causal assumptions, alternative explanations, and methodological boundaries.
+- **Agent grading of English writing micro-exercises**: When the user submits their drafted English sentences for `writing_exercises[]`, `socratic-tutor` grades them against `grading_rubric[]` and the paper's verified, non-overclaiming `source_sentence`.
 
 ---
 
@@ -126,8 +130,8 @@ Populate `socratic_hooks` (`deep_dive_questions[]` and `grading_rubric[]`) in `g
 
 Before presenting the final PDF to the user:
 1. Confirm `compile` succeeded with zero schema errors and zero unknown-font warnings.
-2. Render the compiled PDF pages (at least Page 1 and figure pages) via `pymupdf` or inspect visually to confirm:
-   - Page 1 fits cleanly on 1 single page without overflow.
+2. Render the compiled PDF pages via `pymupdf` and inspect visually to confirm:
+   - Clean Tufte sidenote alignment, de-boxed editorial hierarchy, booktabs three-line tables, and natural page-flow pagination.
    - Zero missing glyphs / tofu for CJK and math/statistical symbols (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
-   - Cropped figures are legible and unclipped.
+   - Cropped figures are crisp, legible, and free of adjacent-text bleed.
 3. Report the saved PDF path and any material extraction or verification limits honestly.

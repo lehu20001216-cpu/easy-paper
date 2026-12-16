@@ -1,4 +1,4 @@
-"""Deterministic Typst PDF compiler for guide-ir/v5."""
+"""Deterministic Typst PDF compiler for guide-ir/v6."""
 from __future__ import annotations
 
 import json
@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from easy_paper.cropper import crop_figure, get_pdf_page_count
+from easy_paper.cropper import DEFAULT_PADDING, crop_figure, get_pdf_page_count
 from easy_paper.ir_extract import extract_ir_json
 from easy_paper.ir_schema import validate_ir
 from save_guide import save_guide
@@ -18,8 +18,25 @@ TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "guide.typ"
 class CompilationError(RuntimeError):
     """Raised when Typst PDF compilation fails."""
 
-# Preferred cross-platform font chains (CJK + Latin + math/stats symbols)
-PREFERRED_BODY_FONTS = (
+
+# Editorial serif chain for body reading prose (CJK serif + Latin serif + symbol fallback)
+PREFERRED_SERIF_FONTS = (
+    "Noto Serif CJK SC",
+    "Source Han Serif SC",
+    "Songti SC",
+    "STSong",
+    "SimSun",
+    "NSimSun",
+    "Georgia",
+    "Libertinus Serif",
+    "Liberation Serif",
+    "DejaVu Serif",
+    "New Computer Modern",
+    "DejaVu Sans",
+)
+
+# Clean sans-serif chain for headings, masthead metadata, tables, and Tufte sidenotes
+PREFERRED_SANS_FONTS = (
     "Noto Sans CJK SC",
     "Source Han Sans SC",
     "PingFang SC",
@@ -31,6 +48,7 @@ PREFERRED_BODY_FONTS = (
     "New Computer Modern",
 )
 
+# Monospace / tabular chain for code, DOIs, and statistical annotations
 PREFERRED_MONO_FONTS = (
     "Noto Sans Mono CJK SC",
     "DejaVu Sans Mono",
@@ -71,10 +89,10 @@ def compile_ir_to_pdf(
     output_pdf: str | Path,
     pdf_path: str | Path | None = None,
     crop_dpi: int = 300,
-    padding: float = 0.015,
+    padding: float = DEFAULT_PADDING,
     keep_build_dir: str | Path | None = None,
 ) -> tuple[Path, list[str]]:
-    """Validate guide-ir/v5, crop verified figures, compile Typst to PDF, and version-save.
+    """Validate guide-ir/v6, crop verified figures, compile Typst to PDF, and version-save.
 
     Returns:
         (saved_pdf_path, warning_messages)
@@ -129,10 +147,14 @@ def compile_ir_to_pdf(
                 fig["_fallback_reason"] = f"裁图失败（{exc}）"
                 warnings_out.append(f"Figure {fig.get('id')} crop failed: {exc}")
 
-        # 2. Inject resolved font chain for zero-tofu cross-platform rendering
+        # 2. Inject resolved serif / sans / mono font chains for zero-tofu rendering
+        serif_chain = resolve_font_chain(PREFERRED_SERIF_FONTS)
+        sans_chain = resolve_font_chain(PREFERRED_SANS_FONTS)
+        mono_chain = resolve_font_chain(PREFERRED_MONO_FONTS)
         validated["_render"] = {
-            "fonts": resolve_font_chain(PREFERRED_BODY_FONTS),
-            "mono_fonts": resolve_font_chain(PREFERRED_MONO_FONTS),
+            "serif_fonts": serif_chain,
+            "sans_fonts": sans_chain,
+            "mono_fonts": mono_chain,
         }
 
         # 3. Copy template and write render-data.json
@@ -170,7 +192,7 @@ def compile_from_text(
     output_pdf: str | Path,
     pdf_path: str | Path | None = None,
     crop_dpi: int = 300,
-    padding: float = 0.015,
+    padding: float = DEFAULT_PADDING,
     keep_build_dir: str | Path | None = None,
 ) -> tuple[Path, list[str]]:
     """Fault-tolerantly extract JSON IR from raw text (e.g. pasted web model output) and compile."""

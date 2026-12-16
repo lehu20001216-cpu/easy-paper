@@ -25,7 +25,17 @@ def _score_candidate(obj: Any) -> int:
     schema = obj.get("schema")
     if isinstance(schema, str) and schema.startswith("guide-ir"):
         score += 100
-    for key in ("paper", "page1_card", "deep_dive", "figures", "writing_exercises"):
+    for key in (
+        "paper",
+        "executive_brief",
+        "background_threads",
+        "research_questions",
+        "review_axes",
+        "methodology_or_framework",
+        "deep_dive",
+        "figures",
+        "writing_exercises",
+    ):
         if key in obj:
             score += 10
     return score
@@ -80,7 +90,7 @@ def extract_ir_json(raw_text: str) -> dict[str, Any]:
     Raises IRExtractionError with diagnostic context if no valid JSON object is found.
     """
     if not isinstance(raw_text, str) or not raw_text.strip():
-        raise IRExtractionError("Input is empty; expected a guide-ir/v5 JSON object.")
+        raise IRExtractionError("Input is empty; expected a guide-ir/v6 JSON object.")
 
     cleaned = raw_text.lstrip("\ufeff").strip()
 

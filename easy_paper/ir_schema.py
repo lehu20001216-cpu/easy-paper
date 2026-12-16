@@ -1,10 +1,10 @@
-"""Strict schema validation and normalization for guide-ir/v5."""
+"""Strict schema validation and normalization for guide-ir/v6."""
 from __future__ import annotations
 
 import copy
 from typing import Any
 
-SCHEMA_VERSION = "guide-ir/v5"
+SCHEMA_VERSION = "guide-ir/v6"
 
 PAPER_TYPES = (
     "empirical",
@@ -14,7 +14,7 @@ PAPER_TYPES = (
     "methodological",
 )
 
-# Canonical epistemic tags (stored with square brackets for foreground rendering)
+# Canonical epistemic tags (stored with square brackets for consistent rendering)
 EPISTEMIC_TAGS = (
     "[因果]",
     "[相关性]",
@@ -45,12 +45,12 @@ MIN_BBOX_SPAN = 0.01
 
 
 class IRValidationError(ValueError):
-    """Raised when a guide-ir/v5 payload fails schema validation."""
+    """Raised when a guide-ir/v6 payload fails schema validation."""
 
     def __init__(self, errors: list[str]):
         self.errors = errors
         bullet_list = "\n".join(f"  - {err}" for err in errors)
-        super().__init__(f"Invalid guide-ir/v5 ({len(errors)} error(s)):\n{bullet_list}")
+        super().__init__(f"Invalid {SCHEMA_VERSION} ({len(errors)} error(s)):\n{bullet_list}")
 
 
 def _is_nonempty_str(val: Any) -> bool:
@@ -75,6 +75,17 @@ def _validate_optional_str(obj: dict[str, Any], key: str, path: str, errors: lis
         errors.append(
             f"{path}: must be a string or null (got {type(obj[key]).__name__})"
         )
+
+
+def _validate_str_list(obj: dict[str, Any], key: str, path: str, errors: list[str]) -> list[str]:
+    val = obj.get(key)
+    if val is None:
+        obj[key] = []
+        return []
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        errors.append(f"{path}: must be a list of strings")
+        return []
+    return val
 
 
 def _validate_table(table: Any, path: str, errors: list[str]) -> dict[str, Any] | None:
@@ -144,6 +155,19 @@ def _normalize_epistemic_tag(tag: Any, path: str, errors: list[str]) -> str | No
     return None
 
 
+def _validate_optional_review_attribution(
+    obj: dict[str, Any], path: str, errors: list[str]
+) -> None:
+    if "review_attribution" in obj and obj["review_attribution"] is not None:
+        attr = obj["review_attribution"]
+        if not isinstance(attr, str) or attr.lower() not in REVIEW_ATTRIBUTIONS:
+            errors.append(
+                f"{path}.review_attribution: invalid value {attr!r}; expected 'a', 'b', or 'c'"
+            )
+        else:
+            obj["review_attribution"] = attr.lower()
+
+
 def _validate_page(page: Any, path: str, n_pages: int | None, errors: list[str]) -> None:
     if not _is_int(page):
         errors.append(
@@ -156,11 +180,17 @@ def _validate_page(page: Any, path: str, n_pages: int | None, errors: list[str])
         errors.append(f"{path}: page {page} exceeds document page count n_pages={n_pages}")
 
 
-def _validate_pages_list(pages: Any, path: str, n_pages: int | None, errors: list[str]) -> None:
-    if not isinstance(pages, list):
+def _validate_optional_pages(
+    obj: dict[str, Any], key: str, path: str, n_pages: int | None, errors: list[str]
+) -> None:
+    val = obj.get(key)
+    if val is None:
+        obj[key] = []
+        return
+    if not isinstance(val, list):
         errors.append(f"{path}: must be a list of integer page numbers")
         return
-    for idx, p in enumerate(pages):
+    for idx, p in enumerate(val):
         _validate_page(p, f"{path}[{idx}]", n_pages, errors)
 
 
@@ -195,7 +225,7 @@ def _validate_bbox(bbox: Any, path: str, errors: list[str]) -> list[float] | Non
 
 
 def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any]:
-    """Validate and return a normalized copy of a guide-ir/v5 dictionary.
+    """Validate and return a normalized copy of a guide-ir/v6 dictionary.
 
     Args:
         ir: Parsed JSON dictionary.
@@ -250,46 +280,147 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
         _validate_optional_str(paper, "venue", "paper.venue", errors)
         _validate_optional_str(paper, "doi", "paper.doi", errors)
 
-    # 3. Page 1 strict 1-minute causal logic-chain card
-    p1 = data.get("page1_card")
-    if not isinstance(p1, dict):
-        errors.append("page1_card: must be an object")
-    else:
-        for req in (
-            "one_line_takeaway",
-            "triage_verdict",
-            "background",
-            "research_question",
-            "methods_or_organization",
-            "core_results",
-            "conclusion_and_boundaries",
-        ):
-            if not _is_nonempty_str(p1.get(req)):
-                errors.append(f"page1_card.{req}: required non-empty string")
+    # 3. Top-level extraction warnings (single source of truth)
+    _validate_str_list(data, "extraction_warnings", "extraction_warnings", errors)
 
-        tags = p1.get("epistemic_tags")
+    # 4. Executive Brief (Layer 1 of inverted-pyramid progressive disclosure)
+    brief = data.get("executive_brief")
+    if not isinstance(brief, dict):
+        errors.append("executive_brief: must be an object")
+    else:
+        for req in ("one_line_takeaway", "triage_verdict"):
+            if not _is_nonempty_str(brief.get(req)):
+                errors.append(f"executive_brief.{req}: required non-empty string")
+
+        tags = brief.get("epistemic_tags")
         if tags is None:
-            p1["epistemic_tags"] = []
+            brief["epistemic_tags"] = []
         elif not isinstance(tags, list):
-            errors.append("page1_card.epistemic_tags: must be a list")
+            errors.append("executive_brief.epistemic_tags: must be a list")
         else:
             normalized_tags = []
             for idx, tag in enumerate(tags):
-                norm = _normalize_epistemic_tag(tag, f"page1_card.epistemic_tags[{idx}]", errors)
+                norm = _normalize_epistemic_tag(tag, f"executive_brief.epistemic_tags[{idx}]", errors)
                 if norm:
                     normalized_tags.append(norm)
-            p1["epistemic_tags"] = normalized_tags
+            brief["epistemic_tags"] = normalized_tags
 
-        key_nums = p1.get("key_numbers")
-        if key_nums is None:
-            p1["key_numbers"] = []
-        elif not isinstance(key_nums, list) or not all(isinstance(k, str) for k in key_nums):
-            errors.append("page1_card.key_numbers: must be a list of strings")
+        _validate_str_list(brief, "key_numbers", "executive_brief.key_numbers", errors)
 
-    # 4. Deep-dive sections
+    # 5. Variable-cardinality background_threads[]
+    bg_threads = data.get("background_threads")
+    if not isinstance(bg_threads, list) or not bg_threads:
+        errors.append("background_threads: must be a non-empty list of background thread objects")
+    else:
+        for idx, thread in enumerate(bg_threads):
+            tp = f"background_threads[{idx}]"
+            if not isinstance(thread, dict):
+                errors.append(f"{tp}: must be an object")
+                continue
+            if not _is_nonempty_str(thread.get("label")):
+                errors.append(f"{tp}.label: required non-empty string")
+            if not _is_nonempty_str(thread.get("summary")):
+                errors.append(f"{tp}.summary: required non-empty string")
+            if "epistemic_tag" in thread and thread["epistemic_tag"] is not None:
+                norm = _normalize_epistemic_tag(
+                    thread["epistemic_tag"], f"{tp}.epistemic_tag", errors
+                )
+                if norm:
+                    thread["epistemic_tag"] = norm
+            _validate_optional_pages(thread, "pages", f"{tp}.pages", n_pages, errors)
+
+    # 6. Variable-cardinality research_questions[] (RQ1, RQ2, ... with claim -> evidence -> boundary)
+    rqs = data.get("research_questions")
+    if rqs is None:
+        data["research_questions"] = []
+        rqs = []
+    if not isinstance(rqs, list):
+        errors.append("research_questions: must be a list of research question objects")
+        rqs = []
+    else:
+        for idx, rq in enumerate(rqs):
+            rp = f"research_questions[{idx}]"
+            if not isinstance(rq, dict):
+                errors.append(f"{rp}: must be an object")
+                continue
+            _validate_optional_str(rq, "id", f"{rp}.id", errors)
+            if not _is_nonempty_str(rq.get("question")):
+                errors.append(f"{rp}.question: required non-empty string")
+            claims = rq.get("claims")
+            if not isinstance(claims, list) or not claims:
+                errors.append(f"{rp}.claims: must be a non-empty list of claim objects")
+                continue
+            for cidx, clm in enumerate(claims):
+                cp = f"{rp}.claims[{cidx}]"
+                if not isinstance(clm, dict):
+                    errors.append(f"{cp}: must be an object")
+                    continue
+                for req in ("claim", "evidence", "boundary"):
+                    if not _is_nonempty_str(clm.get(req)):
+                        errors.append(f"{cp}.{req}: required non-empty string")
+                norm_tag = _normalize_epistemic_tag(
+                    clm.get("epistemic_tag"), f"{cp}.epistemic_tag", errors
+                )
+                if norm_tag:
+                    clm["epistemic_tag"] = norm_tag
+                _validate_optional_review_attribution(clm, cp, errors)
+                _validate_optional_pages(clm, "pages", f"{cp}.pages", n_pages, errors)
+
+    # 7. Variable-cardinality review_axes[] (for review / meta-analysis organization)
+    axes = data.get("review_axes")
+    if axes is None:
+        data["review_axes"] = []
+        axes = []
+    if not isinstance(axes, list):
+        errors.append("review_axes: must be a list of review axis objects")
+        axes = []
+    else:
+        for idx, ax in enumerate(axes):
+            ap = f"review_axes[{idx}]"
+            if not isinstance(ax, dict):
+                errors.append(f"{ap}: must be an object")
+                continue
+            if not _is_nonempty_str(ax.get("axis")):
+                errors.append(f"{ap}.axis: required non-empty string")
+            if not _is_nonempty_str(ax.get("summary")):
+                errors.append(f"{ap}.summary: required non-empty string")
+            if "epistemic_tag" in ax and ax["epistemic_tag"] is not None:
+                norm = _normalize_epistemic_tag(
+                    ax["epistemic_tag"], f"{ap}.epistemic_tag", errors
+                )
+                if norm:
+                    ax["epistemic_tag"] = norm
+            _validate_optional_review_attribution(ax, ap, errors)
+            _validate_optional_pages(ax, "pages", f"{ap}.pages", n_pages, errors)
+            _validate_str_list(ax, "key_points", f"{ap}.key_points", errors)
+
+    if not rqs and not axes:
+        errors.append(
+            "research_questions / review_axes: at least one of research_questions or review_axes must be non-empty"
+        )
+
+    # 8. Methodology or Review Framework
+    method = data.get("methodology_or_framework")
+    if not isinstance(method, dict):
+        errors.append("methodology_or_framework: must be an object")
+    else:
+        _validate_optional_str(method, "title", "methodology_or_framework.title", errors)
+        if not _is_nonempty_str(method.get("summary")):
+            errors.append("methodology_or_framework.summary: required non-empty string")
+        _validate_str_list(method, "steps", "methodology_or_framework.steps", errors)
+        _validate_optional_pages(method, "pages", "methodology_or_framework.pages", n_pages, errors)
+        if "table" in method:
+            method["table"] = _validate_table(
+                method["table"], "methodology_or_framework.table", errors
+            )
+
+    # 9. Deep-dive sections (optional list; conclusion-style Information Scent headlines)
     deep_dive = data.get("deep_dive")
-    if not isinstance(deep_dive, list) or not deep_dive:
-        errors.append("deep_dive: must be a non-empty list of section objects")
+    if deep_dive is None:
+        data["deep_dive"] = []
+        deep_dive = []
+    if not isinstance(deep_dive, list):
+        errors.append("deep_dive: must be a list of section objects")
     else:
         for idx, sec in enumerate(deep_dive):
             sp = f"deep_dive[{idx}]"
@@ -300,11 +431,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                 errors.append(f"{sp}.heading: required non-empty string")
             if not _is_nonempty_str(sec.get("summary")):
                 errors.append(f"{sp}.summary: required non-empty string")
-            if "pages" in sec:
-                if sec["pages"] is None:
-                    sec["pages"] = []
-                else:
-                    _validate_pages_list(sec["pages"], f"{sp}.pages", n_pages, errors)
+            _validate_optional_pages(sec, "pages", f"{sp}.pages", n_pages, errors)
 
             blocks = sec.get("blocks")
             if blocks is None:
@@ -327,32 +454,15 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                         )
                         if norm:
                             blk["epistemic_tag"] = norm
-                    if "review_attribution" in blk and blk["review_attribution"] is not None:
-                        attr = blk["review_attribution"]
-                        if not isinstance(attr, str) or attr.lower() not in REVIEW_ATTRIBUTIONS:
-                            errors.append(
-                                f"{bp}.review_attribution: invalid value {attr!r}; expected 'a', 'b', or 'c'"
-                            )
-                        else:
-                            blk["review_attribution"] = attr.lower()
+                    _validate_optional_review_attribution(blk, bp, errors)
                     if "page" in blk and blk["page"] is not None:
                         _validate_page(blk["page"], f"{bp}.page", n_pages, errors)
-                    if "pages" in blk:
-                        if blk["pages"] is None:
-                            blk["pages"] = []
-                        else:
-                            _validate_pages_list(blk["pages"], f"{bp}.pages", n_pages, errors)
-                    if "bullets" in blk:
-                        if blk["bullets"] is None:
-                            blk["bullets"] = []
-                        elif not isinstance(blk["bullets"], list) or not all(
-                            isinstance(x, str) for x in blk["bullets"]
-                        ):
-                            errors.append(f"{bp}.bullets: must be a list of strings")
+                    _validate_optional_pages(blk, "pages", f"{bp}.pages", n_pages, errors)
+                    _validate_str_list(blk, "bullets", f"{bp}.bullets", errors)
                     if "table" in blk:
                         blk["table"] = _validate_table(blk["table"], f"{bp}.table", errors)
 
-    # 5. Figures / tables with bbox + inspected verification
+    # 10. Figures / tables with bbox + inspected verification
     figures = data.get("figures")
     if figures is None:
         data["figures"] = []
@@ -382,7 +492,7 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
                 if norm_bbox is not None:
                     fig["bbox"] = norm_bbox
 
-    # 6. Post-reading English writing micro-exercises (IMRaD)
+    # 11. Post-reading English writing micro-exercises (IMRaD)
     exercises = data.get("writing_exercises")
     if not isinstance(exercises, list) or not exercises:
         errors.append("writing_exercises: must be a non-empty list of writing micro-exercises")
@@ -404,25 +514,14 @@ def validate_ir(ir: dict[str, Any], n_pages: int | None = None) -> dict[str, Any
             _validate_optional_str(ex, "caution", f"{ep}.caution", errors)
             _validate_page(ex.get("page"), f"{ep}.page", n_pages, errors)
 
-    # 7. Optional extraction warnings
-    ext_warnings = data.get("extraction_warnings")
-    if ext_warnings is None:
-        data["extraction_warnings"] = []
-    elif not isinstance(ext_warnings, list) or not all(isinstance(w, str) for w in ext_warnings):
-        errors.append("extraction_warnings: must be a list of strings")
-
-    # 8. Optional socratic_tutor hooks
+    # 12. Optional socratic_tutor hooks
     socratic = data.get("socratic_hooks")
     if socratic is not None:
         if not isinstance(socratic, dict):
             errors.append("socratic_hooks: must be an object when provided")
         else:
             for key in ("deep_dive_questions", "grading_rubric"):
-                val = socratic.get(key)
-                if val is None:
-                    socratic[key] = []
-                elif not isinstance(val, list) or not all(isinstance(x, str) for x in val):
-                    errors.append(f"socratic_hooks.{key}: must be a list of strings")
+                _validate_str_list(socratic, key, f"socratic_hooks.{key}", errors)
 
     if errors:
         raise IRValidationError(errors)

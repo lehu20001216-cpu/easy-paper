@@ -61,6 +61,63 @@ class ExtractionTests(unittest.TestCase):
         self.assertIn("A study", refs)
         self.assertIn("Forty-two cases", body[5])
 
+    def test_plain_and_numbered_references_heading_splits_in_second_half(self):
+        pages = [
+            "Introduction\nReferences to prior work are discussed below.",
+            "Methods\nWe recruited 30 participants.",
+            "Discussion\nMain interpretation.",
+            "References\nSmith, J. A. (2020). Neural markers. NeuroImage 10: 100-120.",
+        ]
+        body, refs = pdf2md.split_refs(pages)
+        self.assertIn("Smith, J. A.", refs)
+        self.assertNotIn("Smith, J. A.", "\n".join(body))
+        self.assertIn("Main interpretation.", body[2])
+
+        numbered_pages = [
+            "1. Introduction\nBackground text.",
+            "**6. References**\nDoe, J. (2021). Another paper. J Neurosci 5: 10-20.",
+        ]
+        body2, refs2 = pdf2md.split_refs(numbered_pages)
+        self.assertIn("Doe, J.", refs2)
+        self.assertNotIn("Doe, J.", "\n".join(body2))
+
+    def test_blank_line_separated_references_split_by_shape(self):
+        prose = "\n".join(f"Body line {i} discussing experimental controls." for i in range(10))
+        entries = "\n\n".join(
+            f"{i}. Smith A, Jones B (20{10 + i % 9}) A study of EEG. Journal {i}: 100-120."
+            for i in range(1, 13)
+        )
+        body, refs = pdf2md.split_refs([prose] * 4 + [entries])
+        self.assertIn("A study of EEG", refs)
+        self.assertNotIn("A study of EEG", "\n".join(body))
+
+    def test_review_title_heuristic_overrides_primary_methods_headings(self):
+        self.assertEqual(
+            pdf2md.is_primary(
+                ["Analysis of EEG microstates as biomarkers in neuropsychological processes – Review", "2. Methods", "3. Results"],
+                [],
+                "All studies were screened following PRISMA.",
+            ),
+            (False, False),
+        )
+        self.assertEqual(
+            pdf2md.is_primary(
+                ["1. Introduction", "2. Methods"],
+                [],
+                "<!-- Page 1 -->\nA Systematic Review of Cognitive Control Biomarkers\nPRISMA search.",
+            ),
+            (False, False),
+        )
+        # Journal name 'Reviews' or 'Institutional Review Board' must NOT suppress primary=True
+        self.assertEqual(
+            pdf2md.is_primary(
+                ["Neuroscience & Biobehavioral Reviews", "2. Methods", "3. Results"],
+                [],
+                "Approved by the Institutional Review Board. Participants gave written consent.",
+            ),
+            (True, True),
+        )
+
 
 class PipelineTests(unittest.TestCase):
     def setUp(self):
