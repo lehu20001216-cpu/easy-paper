@@ -1,69 +1,119 @@
-# easy-paper
+# easy-paper (v6)
 
-A local PDF reading skill that creates an English close-reading guide and a focused academic-writing
-lesson. It explains the path from a research question through design and evidence to interpretation.
-Technical detail serves that explanation; there is no fixed five-part template or word quota.
+A **Dual-Execution Shared JSON IR (`guide-ir/v6`)** academic paper reading-guide system that turns any academic PDF (empirical, review/survey, theoretical, meta-analysis, or methodological) into a self-contained, publication-grade **Tufte-grid Chinese + English PDF reading guide** compiled deterministically via **Typst**.
 
-## Install and use
+## Key Features (v6)
 
-Copy this folder into your agent's skill directory, such as `~/.claude/skills/easy-paper/` or
-`~/.codex/skills/easy-paper/`. PDF extraction requires `pdf-inspector` in the interpreter used:
+- **Inverted-Pyramid Progressive Disclosure (`guide-ir/v6`)**:
+  - Replaces rigid single-sentence overview slots with variable-cardinality structures: `executive_brief` (`one_line_takeaway`, `triage_verdict`, `key_numbers[]`) -> `background_threads[]` -> `research_questions[]` (`claim -> evidence -> boundary`) & `review_axes[]` -> `methodology_or_framework` -> `deep_dive[]` (Information Scent conclusion-style headlines), `figures[]`, `writing_exercises[]`, and `socratic_hooks`.
+- **Editorial Tufte Typography (De-boxed Print Layout)**:
+  - Clean academic masthead, `0.4pt` hairline rules, and booktabs three-line tables (zero dark-blue banners, zero rounded gray card boxes, zero pastel pills).
+  - **Asymmetric reading grid**: ~70% serif main column (34–38 CJK chars/line) + ~27% sans-serif right sidenote column (`PDF p.X`, restrained epistemic tags, deduplicated `(a)/(b)/(c)` review attribution, key stats), with full-width figures and wide tables.
+  - **Page-Flow pagination**: Sections flow naturally across pages without forced empty half-pages.
+  - **Dual font fallback chains**: Automatically resolves system serif body fonts (`Noto Serif CJK SC`, `Source Han Serif SC`, `SimSun`, `Georgia`, `DejaVu Serif`, etc.) + sans headings/sidenotes (`Noto Sans CJK SC`, `Microsoft YaHei`, `DejaVu Sans`, etc.) + monospace/tabular numerals with zero missing glyphs (`η²`, `μV`, `p < .05`, `10⁻³`, `±`, `×`, `≤`, `≥`).
+- **Dual-Execution Architecture over `guide-ir/v6`**:
+  1. **Split-Brain Handoff (CLI + Web Gemini / Gem)**: Run local 0-token CLI `prepare` -> upload the generated `handoff/` bundle (`body.md`, key page PNGs, `meta.json`, `figures.json`) to a Web vision model configured with the zero-script pure-prompt **`web-skill/SKILL.md`** (or paste `handoff/PROMPT.md`) -> paste the returned JSON back into local CLI `compile`.
+  2. **Single-Agent End-to-End**: A capable local coding/vision agent runs both Layer 1 (`prepare` / `compile`) and Layer 2 (`guide-ir.json` generation) directly via root `SKILL.md`.
+- **Zero-Script Pure-Prompt Web Skill (`web-skill/SKILL.md`)**:
+  - 100% self-contained single-file Agent Skill for Web Gemini / Gemini Gems / web-only vision agents — no `scripts/`, no shell commands, and no local-file dependencies.
+  - Supports both `handoff/` bundles and direct raw PDF uploads, with an embedded **`socratic-tutor`** workflow for post-reading Socratic Q&A and IMRaD English writing micro-exercise grading.
+- **Safe, Fast, Cross-Platform Compilation**:
+  - Native Typst JSON loading (`json("render-data.json")`) — immune to special character injection (`#`, `$`, `@`, `*`, `_`, `<`, `>`, `\`).
+  - Tightened lossless high-DPI figure cropping (`padding=0.006` default, configurable via `--padding`) with `inspected: true` gating and graceful fallback pointers.
+  - Non-overwriting binary versioning via `save_guide.py` (`-r2.pdf`, `-r3.pdf`, ...).
+
+## Installation
+
+Locked runtime dependencies (4 packages, no WeasyPrint / GTK / MinerU / Tesseract):
 
 ```bash
-python -m pip install pdf-inspector
-python /path/to/easy-paper/pdf2md.py /path/to/paper.pdf --out output/extracted
+# Option 1: Install from a pinned release tag or wheel (recommended for reproducible setups)
+python -m pip install "git+https://github.com/lehu20001216-cpu/easy-paper.git@v6.0.0"
+# Or download the verified wheel + SHA256SUMS.txt from GitHub Releases:
+#   sha256sum -c SHA256SUMS.txt
+#   python -m pip install easy_paper-6.0.0-py3-none-any.whl
+
+# Option 2: Install from a local checkout
+python -m pip install -r requirements.txt
+# or install the package & `easy-paper` CLI command:
+python -m pip install .          # standard wheel install
+python -m pip install -e .       # editable development install
 ```
 
-Then ask the agent to read the paper with easy-paper. Installation of the dependency is a user
-setup command, not a side effect of importing or testing the scripts.
+Runtime dependencies: `pdf-inspector`, `pymupdf`, `pillow`, `typst`.
 
-## Outputs
+## Usage
 
-- `output/extracted/<filename-hash>/raw.md`: untrimmed extracted text with PDF page markers.
-- `body.md`, `refs.md`: heuristic reading/reference split; appendices and tables remain recoverable.
-- `figures.json`, `meta.json`: caption index, source identity, OCR flags and extraction warnings.
-- `evidence-card.json`: the agent's source-linked record of measurements and interpretations.
-- `verification.json`: source locations actually checked and unresolved issues.
-- `output/reading-guides/*.md`: explanation and writing lesson, with source pointers.
+### 1. Layer 1 — Prepare (0-token extraction + key page PNGs + handoff bundle)
 
-Caches check PDF and script fingerprints plus required output files; warnings are repeated on cache
-hits. Use `--force` after upgrading the extraction dependency. Existing cards require review after
-re-extraction. The legacy `has_primary_data` field is only a heading hint, not a paper classifier.
-
-The agent verifies paper identity, core conclusions and teaching quotations against the original
-source. Methodological reasoning is welcome when its basis and attribution are clear. Writing
-examples must preserve the same evidence boundaries as the explanation.
-
-To save a generated draft without overwriting notes:
+`<source>` can be a **local PDF path**, an **arXiv ID** (`2401.12345`, `arXiv:2401.12345v2`), an **arXiv URL** (`https://arxiv.org/abs/...` or `https://arxiv.org/pdf/...`), or a **direct `https://.../paper.pdf` URL** (downloaded via stdlib `urllib.request` with PDF magic-bytes verification, zero extra dependencies):
 
 ```bash
-python /path/to/easy-paper/save_guide.py draft.md output/reading-guides/author-year-reading-guide.md
+python -m easy_paper prepare /path/to/paper.pdf --out output/extracted --dpi 200
+# or directly from arXiv / HTTPS URL:
+python -m easy_paper prepare 2401.12345 --out output/extracted
+python -m easy_paper prepare https://arxiv.org/abs/2401.12345 --out output/extracted
 ```
 
-If needed this creates `-r2.md`, `-r3.md`, and so on, without replacing an existing file.
+Outputs `output/extracted/<slug>-<sha256[:6]>/`:
+- `raw.md`, `body.md`, `refs.md`, `figures.json`, `meta.json` (preserving all `pdf2md.py` extraction protections)
+- `pages/page-XXX.png` (key figure/table pages **plus all `pages_needing_ocr` scanned pages**, automatically rendered via PyMuPDF for direct Layer 2 vision-model reading)
+- `handoff/` (copy-paste-ready bundle with `body.md`, `meta.json`, `figures.json`, key/OCR `page-*.png`, pre-filled `PROMPT.md`, and `README_HANDOFF.txt`)
 
-## Checks and limits
+### 1b. Cross-Platform In-Process Batch Prepare
+
+Process an entire folder of PDFs in a single Python process with per-file error isolation and a summary table (replaces the removed Windows-only `batch_scan.ps1`):
 
 ```bash
+python -m easy_paper batch ./papers --out output/extracted --recursive --json-summary output/batch-summary.json
+```
+
+### 2. Layer 2 — Generate `guide-ir.json`
+
+Choose one of three ways to run Layer 2 (all emit the exact same `guide-ir/v6` JSON):
+
+- **Option A — Web Gemini / Gemini Gem (`web-skill/SKILL.md`, recommended for web-only workflows)**:
+  1. **Install once**: Copy the entire contents of `web-skill/SKILL.md` into a **Gemini Gem** (Instructions field) or install `web-skill/` as a pure-prompt Agent Skill in any web-only vision agent. It has **zero scripts, zero CLI calls, and zero local-file dependencies**.
+  2. **Upload materials**: Upload the `handoff/` files (`body.md`, `meta.json`, `figures.json`, and key `page-*.png`) generated by Step 1 — or upload a raw PDF directly.
+  3. **Copy the JSON**: Save the returned ```` ```json ```` block (or full raw response) as `guide-ir.txt` and run Step 3 (`compile`) locally.
+  4. **Stay in the same chat for `socratic-tutor`**: Ask follow-up questions to start guided Socratic Q&A, or paste your drafted English sentences from `writing_exercises` for rubric-based grading.
+- **Option B — One-Off Split-Brain Paste (`handoff/PROMPT.md`)**: Upload `handoff/` files to Web Gemini / Neon, paste the pre-filled `handoff/PROMPT.md`, and save the raw response to `guide-ir.txt` (no need to strip prose or ```` ```json ```` fences).
+- **Option C — Single-Agent End-to-End (`SKILL.md`)**: A local coding/vision agent follows the root `SKILL.md` to run `prepare`, inspect `body.md` and `pages/page-*.png`, write `guide-ir.json`, and run `compile`.
+
+### 3. Layer 1 — Compile to PDF
+
+```bash
+python -m easy_paper compile guide-ir.txt \
+  --extracted output/extracted/<slug-hash> \
+  --out output/reading-guides/author-year.pdf
+```
+
+If `author-year.pdf` already exists, `save_guide.py` writes `author-year-r2.pdf`, `author-year-r3.pdf`, etc., using exclusive binary creation (`xb`).
+
+You can also validate a JSON IR payload without compiling:
+
+```bash
+python -m easy_paper validate guide-ir.txt --n-pages 12
+```
+
+## Post-Reading Integration with `socratic-tutor`
+
+Every compiled PDF includes a **Socratic Tutor** section with paper-specific deep-dive questions and writing-exercise grading criteria.
+- If you generated the guide with **`web-skill/SKILL.md`** in Web Gemini / a Gemini Gem, simply continue in the same chat — ask to start Socratic Q&A or paste your drafted English micro-exercise sentences for evidence-grounded grading.
+- If you used a local agent, pass your compiled PDF or `guide-ir.json` along with your drafted English responses to `socratic-tutor`.
+
+## Running Tests & Lint
+
+```bash
+ruff check .
+ruff format --check .
 python test_pdf2md.py
-python -m unittest test_regressions.py
+python -m unittest discover -s . -p "test_*.py"
 ```
 
-These tests use only the standard library. Mock extraction tests check output handling, not actual
-PDF parser accuracy. Scanned or damaged PDFs require separate OCR/visual inspection. Reference
-splitting and running-header removal are heuristic; `raw.md` retains extracted text before either
-operation. Core figures must be inspected rather than inferred from captions alone.
+## Credits and License
 
-A passed script test does not prove a generated guide is accurate or readable. The final source
-checks in `SKILL.md` remain necessary, and a revised guide should be judged on actual reading use.
-
-## Credits and license
-
-PDF extraction uses [pdf-inspector](https://github.com/firecrawl/pdf-inspector). MIT; see `LICENSE`.
-
-## Historical files
-
-Earlier design notes, handoff logs, sample guides and `check_guides.py` are retained from
-the previous repository history. They describe v3, not the current v4 workflow. In particular,
-`check_guides.py` enforces the old five-part template and must not validate v4 guides.
-`SKILL.md` is the current specification; existing sample outputs have not been regenerated.
+- Text extraction: [pdf-inspector](https://github.com/firecrawl/pdf-inspector)
+- Page rendering & lossless figure cropping: [PyMuPDF](https://pymupdf.readthedocs.io/) + [Pillow](https://python-pillow.org/)
+- Deterministic PDF typesetting: [Typst](https://typst.app/)
+- License: MIT (see `LICENSE`)
